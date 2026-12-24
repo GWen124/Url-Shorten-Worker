@@ -1,5 +1,5 @@
 // Worker source for 020 短链. `npm run build` bundles this file and the UI into the root index.js.
-const VERSION = '2.1.2';
+const VERSION = '2.2.0';
 const UI_HTML = /*__UI_HTML__*/ '';
 
 const DEFAULT_TIMEOUT = 1000 * 60 * 10;
@@ -121,10 +121,10 @@ function withSecurityHeaders(headers) {
     'Content-Security-Policy': [
       "default-src 'none'",
       "script-src 'unsafe-inline'",
-      "style-src 'unsafe-inline'",
+      "style-src 'unsafe-inline' https://fonts.googleapis.com",
       "img-src 'self' data: blob:",
       "connect-src 'self'",
-      "font-src 'self' data:",
+      "font-src 'self' data: https://fonts.gstatic.com",
       "base-uri 'none'",
       "form-action 'self'",
       "frame-ancestors 'none'",
@@ -464,15 +464,18 @@ function notFoundPage() {
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
 <meta name="theme-color" content="#f3f3f0">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Orbitron:wght@400..900&family=Noto+Sans+SC:wght@100..900&display=swap">
 <title>链接走丢了 · 020 短链</title>
 <style>
   :root{color-scheme:light dark;--paper:#f3f3f0;--card:#ffffff;--ink:#111111;--muted:#6d6d68;--line:#e2e2dd;--mark-bg:#111111;--mark-ink:#ffffff}
   @media (prefers-color-scheme:dark){:root{--paper:#0b0b0b;--card:#141414;--ink:#f4f4f1;--muted:#a0a09a;--line:#2c2c2c;--mark-bg:#f4f4f1;--mark-ink:#111111}}
   *{box-sizing:border-box}
-  body{margin:0;min-height:100vh;display:grid;place-items:center;padding:24px;background:var(--paper);color:var(--ink);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif}
+  body{margin:0;min-height:100vh;display:grid;place-items:center;padding:24px;background:var(--paper);color:var(--ink);font-family:"Orbitron","Noto Sans SC","PingFang SC","Microsoft YaHei",system-ui,sans-serif}
   .card{width:min(100%,560px);background:var(--card);border:1px solid var(--line);border-radius:24px;padding:44px 36px;box-shadow:0 32px 72px -40px rgba(0,0,0,.32);text-align:center}
-  .mark{width:60px;height:60px;margin:0 auto 24px;border-radius:16px;display:grid;place-items:center;background:var(--mark-bg);color:var(--mark-ink);font:800 22px/1 ui-monospace,monospace}
-  .code{font:700 11px/1 ui-monospace,SFMono-Regular,Menlo,monospace;letter-spacing:.18em;color:var(--muted);margin:0 0 15px}
+  .mark{width:60px;height:60px;margin:0 auto 24px;border-radius:16px;display:grid;place-items:center;background:var(--mark-bg);color:var(--mark-ink);font:800 22px/1 "Orbitron","Noto Sans SC",sans-serif}
+  .code{font:700 11px/1 "Orbitron","Noto Sans SC",sans-serif;letter-spacing:.16em;color:var(--muted);margin:0 0 15px}
   h1{margin:0;font-size:clamp(30px,6vw,42px);letter-spacing:-.04em;line-height:1.15}
   p{margin:16px auto 28px;max-width:24em;color:var(--muted);line-height:1.8;font-size:15px}
   a{display:inline-flex;align-items:center;justify-content:center;min-height:48px;padding:0 26px;background:var(--ink);color:var(--paper);border:1px solid var(--ink);border-radius:12px;text-decoration:none;font-weight:750;box-shadow:0 12px 24px -16px rgba(0,0,0,.35);transition:transform .18s ease,opacity .18s ease}

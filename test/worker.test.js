@@ -62,9 +62,16 @@ describe('pages and metadata', () => {
     assert.match(response.headers.get('Content-Type'), /^text\/html; charset=utf-8/i);
     assert.equal(response.headers.get('X-Content-Type-Options'), 'nosniff');
     assert.equal(response.headers.get('Referrer-Policy'), 'no-referrer');
-    assert.match(response.headers.get('Content-Security-Policy'), /default-src 'none'/);
-    assert.match(response.headers.get('Content-Security-Policy'), /frame-ancestors 'none'/);
+    const csp = response.headers.get('Content-Security-Policy');
+    assert.match(csp, /default-src 'none'/);
+    assert.match(csp, /frame-ancestors 'none'/);
+    assert.match(csp, /style-src 'unsafe-inline' https:\/\/fonts\.googleapis\.com/);
+    assert.match(csp, /font-src 'self' data: https:\/\/fonts\.gstatic\.com/);
     const html = await response.text();
+    assert.match(html, /fonts\.googleapis\.com\/css2\?family=Orbitron:wght@400\.\.900&family=Noto\+Sans\+SC:wght@100\.\.900&display=swap/);
+    assert.match(html, /--font-sans: "Orbitron", "Noto Sans SC"/);
+    assert.match(html, /data-theme-option="system"/);
+    assert.match(html, /跟随系统/);
     assert.match(html, /020 短链/);
     assert.match(html, /id="shortenForm"/);
     assert.match(html, /id="qrDialog"/);
@@ -98,7 +105,7 @@ describe('pages and metadata', () => {
     assert.equal(response.headers.get('Cache-Control'), 'no-store');
     const info = await readJson(response);
     assert.equal(info.ok, true);
-    assert.equal(info.version, '2.1.2');
+    assert.equal(info.version, '2.2.0');
     assert.equal(info.demoMode, true);
     assert.equal(info.defaultTtlMs, 600000);
     assert.equal(info.defaultLen, 6);
