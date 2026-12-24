@@ -174,7 +174,7 @@ GET /api/info
 {
   "ok": true,
   "name": "020 短链",
-  "version": "2.2.0",
+  "version": "2.2.1",
   "demoMode": true,
   "notice": "注意：为防止示例服务被人滥用，故所有由 demo 网站生成的链接随时可能失效，如需长期使用请自行搭建。",
   "defaultTtlMs": 600000,
@@ -194,7 +194,7 @@ GET /api/health
 {
   "ok": true,
   "status": 200,
-  "version": "2.2.0",
+  "version": "2.2.1",
   "time": "2026-12-24T11:00:00.000Z"
 }
 ```

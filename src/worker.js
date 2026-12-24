@@ -1,5 +1,5 @@
 // Worker source for 020 短链. `npm run build` bundles this file and the UI into the root index.js.
-const VERSION = '2.2.0';
+const VERSION = '2.2.1';
 const UI_HTML = /*__UI_HTML__*/ '';
 
 const DEFAULT_TIMEOUT = 1000 * 60 * 10;

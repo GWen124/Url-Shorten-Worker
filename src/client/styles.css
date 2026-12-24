@@ -182,7 +182,7 @@ html[data-theme-preference="dark"] .theme-toggle .icon-moon { opacity: 1; transf
 .theme-option[aria-checked="true"] .theme-check { opacity: 1; transform: scale(1); }
 
 /* ---------- Hero ---------- */
-.hero { display: grid; grid-template-columns: minmax(0, 1.03fr) minmax(0, .97fr); align-items: center; gap: clamp(42px, 6vw, 88px); padding: 48px 0 88px; }
+.hero { display: grid; grid-template-columns: minmax(0, 1.03fr) minmax(0, .97fr); align-items: start; gap: clamp(42px, 6vw, 88px); padding: 48px 0 88px; }
 .hero-copy { padding-top: 4px; }
 .eyebrow { margin: 0; display: flex; align-items: center; flex-wrap: wrap; gap: 9px; font-family: var(--font-mono); font-size: 10.5px; font-weight: 650; letter-spacing: .14em; color: var(--ink-soft); text-transform: uppercase; }
 .eyebrow-dot { width: 7px; height: 7px; margin-right: 2px; border-radius: 50%; background: var(--ink); }
