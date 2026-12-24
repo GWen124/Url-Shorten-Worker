@@ -68,6 +68,12 @@ describe('pages and metadata', () => {
     assert.match(html, /020 短链/);
     assert.match(html, /id="shortenForm"/);
     assert.match(html, /id="qrDialog"/);
+    assert.match(html, /Copyright © <span id="footerYears">/);
+    assert.match(html, /GW124\.COM/);
+    assert.match(html, /Powered by <a[^>]+>Wen<\/a>/);
+    for (const link of ['https://github.com/GWen124', 'https://blog.gw124.com/', 'mailto:admin@gw124.com', 'https://t.me/WenGe124_Bot']) {
+      assert.ok(html.includes(link), `footer link missing: ${link}`);
+    }
     assert.doesNotMatch(html, /__STYLES__|__QRCODE__|__APP_JS__|__UI_HTML__/);
     assert.doesNotMatch(html, /cdn\.jsdelivr\.net|bootstrap@|jquery/i);
   });
@@ -93,7 +99,7 @@ describe('pages and metadata', () => {
     assert.equal(response.headers.get('Cache-Control'), 'no-store');
     const info = await readJson(response);
     assert.equal(info.ok, true);
-    assert.equal(info.version, '2.1.0');
+    assert.equal(info.version, '2.1.1');
     assert.equal(info.demoMode, true);
     assert.equal(info.defaultTtlMs, 600000);
     assert.equal(info.defaultLen, 6);

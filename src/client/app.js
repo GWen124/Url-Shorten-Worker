@@ -9,6 +9,7 @@
   const HISTORY_KEY = 'shortlink.history.v1';
   const MAX_HISTORY = 6;
   const DEFAULT_MAX_URL_LENGTH = 4096;
+  const FOOTER_FOUNDED_YEAR = 2025;
   const DEFAULT_HINT = '支持 http:// 与 https:// 链接';
 
   const $ = (id) => document.getElementById(id);
@@ -48,7 +49,7 @@
     clearHistoryBtn: $('clearHistoryBtn'),
     historyList: $('historyList'),
     historyItemTemplate: $('historyItemTemplate'),
-    footerYear: $('footerYear'),
+    footerYears: $('footerYears'),
     qrDialog: $('qrDialog'),
     qrClose: $('qrClose'),
     qrCanvas: $('qrCanvas'),
@@ -132,6 +133,11 @@
     } catch (error) {
       return false;
     }
+  }
+
+  function formatCopyrightYears(now) {
+    const current = (now || new Date()).getFullYear();
+    return current > FOOTER_FOUNDED_YEAR ? FOOTER_FOUNDED_YEAR + '-' + current : String(FOOTER_FOUNDED_YEAR);
   }
 
   function stripProtocol(value) {
@@ -823,7 +829,7 @@
 
   function init() {
     setupTheme();
-    safeText(el.footerYear, new Date().getFullYear());
+    safeText(el.footerYears, formatCopyrightYears());
     safeText(el.shortPrefix, '/');
     state.history = loadHistory();
     renderHistory();
