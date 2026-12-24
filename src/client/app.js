@@ -103,7 +103,7 @@
     const nextLabel = state.theme === 'dark' ? '切换到浅色模式' : '切换到深色模式';
     el.themeToggle.setAttribute('aria-label', nextLabel);
     el.themeToggle.title = nextLabel;
-    if (el.themeColorMeta) el.themeColorMeta.setAttribute('content', state.theme === 'dark' ? '#0c0e0b' : '#f3f0e6');
+    if (el.themeColorMeta) el.themeColorMeta.setAttribute('content', state.theme === 'dark' ? '#0b0b0b' : '#f4f4f1');
     if (persist) writeStorage(THEME_KEY, state.theme);
   }
 
@@ -386,12 +386,6 @@
     showToast('已从本地记录移除，原短链仍然有效。');
   }
 
-  function toneFor(text) {
-    let total = 0;
-    for (let index = 0; index < text.length; index += 1) total = (total + text.charCodeAt(index)) % 97;
-    return total % 4;
-  }
-
   function buildEmptyHistory() {
     const box = document.createElement('div');
     box.className = 'history-empty';
@@ -433,7 +427,6 @@
       const actions = fragment.querySelector('.history-actions');
       const expired = entry.expiresAt !== null && entry.expiresAt <= Date.now();
 
-      item.dataset.tone = String(toneFor(entry.alias || entry.key));
       item.style.animationDelay = Math.min(index, 6) * 45 + 'ms';
       if (expired) item.classList.add('is-expired');
 

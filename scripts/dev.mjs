@@ -37,6 +37,7 @@ const env = {
   DEFAULT_LEN: process.env.DEFAULT_LEN || '6',
   WHITE_LIST: process.env.WHITE_LIST || '[]',
   BLOCKED_HOSTS: process.env.BLOCKED_HOSTS || '',
+  DEMO_NOTICE: process.env.DEMO_NOTICE,
 };
 
 async function readBody(request) {

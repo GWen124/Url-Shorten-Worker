@@ -5,9 +5,9 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>020 短链 — 把长链接，说短一点</title>
   <meta name="description" content="020 短链：一个自托管的无服务器短链接工具。支持自定义后缀、有效期、二维码与本地历史记录，运行在 Cloudflare Workers 之上。">
-  <meta name="theme-color" content="#f3f0e6">
+  <meta name="theme-color" content="#f4f4f1">
   <meta name="color-scheme" content="light dark">
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='17' fill='%23161813'/%3E%3Cpath d='M26 38l12-12M24.5 30.5l-4.2 4.2a8 8 0 0011.3 11.3l4.2-4.2M39.5 33.5l4.2-4.2a8 8 0 00-11.3-11.3l-4.2 4.2' fill='none' stroke='%23c8f23d' stroke-width='4.4' stroke-linecap='round'/%3E%3Ccircle cx='49' cy='15' r='5' fill='%23ff6b4a'/%3E%3C/svg%3E">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='17' fill='%23111111'/%3E%3Cpath d='M26 38l12-12M24.5 30.5l-4.2 4.2a8 8 0 0011.3 11.3l4.2-4.2M39.5 33.5l4.2-4.2a8 8 0 00-11.3-11.3l-4.2 4.2' fill='none' stroke='%23ffffff' stroke-width='4.4' stroke-linecap='round'/%3E%3C/svg%3E">
   <script>
     (function () {
       try {
@@ -24,9 +24,6 @@
 <body>
   <div class="backdrop" aria-hidden="true">
     <div class="grid-layer"></div>
-    <div class="orb orb-lime"></div>
-    <div class="orb orb-coral"></div>
-    <div class="grain"></div>
   </div>
 
   <header class="site-header container">
@@ -71,38 +68,28 @@
           </span>
         </h1>
         <p class="hero-lead reveal" style="--delay: .2s">
-          少一点冗长，多一点从容。把拖沓的网址收进一小段干净的链接里——复制、分享、扫码，一气呵成。
+          少一点冗长，多一点从容。把长网址，收进一段干净的小链接。
         </p>
         <ul class="feature-list reveal" style="--delay: .28s" aria-label="功能特点">
           <li class="feature-item">
-            <span class="feature-index">01</span>
             <strong>边缘加速</strong>
-            <span>边缘节点加速，快人一步</span>
+            <span>Cloudflare Workers 驱动</span>
           </li>
           <li class="feature-item">
-            <span class="feature-index">02</span>
             <strong>随心定制</strong>
-            <span>后缀、有效期，自由掌控</span>
+            <span>自定义后缀与有效期</span>
           </li>
           <li class="feature-item">
-            <span class="feature-index">03</span>
             <strong>扫码即达</strong>
-            <span>每条短链自带高清二维码</span>
+            <span>本地生成高清二维码</span>
           </li>
         </ul>
       </div>
 
       <div class="composer-wrap reveal" style="--delay: .18s">
-        <div class="sticker" aria-hidden="true">
-          <span>SHORT</span>
-          <svg viewBox="0 0 24 12" width="24" height="12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M1 6h21M17 1.5 22 6l-5 4.5"/></svg>
-          <span>SWEET</span>
-        </div>
-
         <section class="composer-card" aria-labelledby="composerTitle">
           <div class="card-topline">
             <span class="status-pill"><span class="status-dot" aria-hidden="true"></span><span id="statusText">服务在线 · 即刻可用</span></span>
-            <span class="card-serial" aria-hidden="true">NO. 020 / VOL. 02</span>
           </div>
           <div class="card-heading">
             <h2 id="composerTitle">缩短一个链接</h2>

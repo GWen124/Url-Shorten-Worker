@@ -93,7 +93,7 @@ describe('pages and metadata', () => {
     assert.equal(response.headers.get('Cache-Control'), 'no-store');
     const info = await readJson(response);
     assert.equal(info.ok, true);
-    assert.equal(info.version, '2.0.0');
+    assert.equal(info.version, '2.1.0');
     assert.equal(info.demoMode, true);
     assert.equal(info.defaultTtlMs, 600000);
     assert.equal(info.defaultLen, 6);
