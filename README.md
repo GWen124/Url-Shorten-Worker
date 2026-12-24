@@ -1,92 +1,219 @@
-# 020短链
-利用Cloudflare Worker实现的简单免费的短链接平台，  
-主要支持自用以及防滥用演示，  
+# 020 短链 · Url Shorten Worker
 
-# API
+一个基于 **Cloudflare Workers + KV** 的自托管短链接服务。
 
-[中文API文档](API.md)
+不依赖服务器、不需要数据库，也不需要任何前端构建框架——粘贴一个长网址，得到一小段干净的链接。
 
-# Getting start
-### 去Workers KV中创建一个命名空间
+> **v2.0 全新改版**：重写了界面与 Worker 逻辑。旧版 KV 数据可以直接继续使用，升级方式见[从旧版本迁移](#从旧版本迁移)。
 
-Go to Workers KV and create a namespace.
+<p align="center">
+  <img src="docs/screenshots/home-light.png" alt="020 短链浅色首页" width="49%">
+  <img src="docs/screenshots/home-dark.png" alt="020 短链深色首页" width="49%">
+</p>
 
-![img](readme/20201205232805.png)
+## 这次优化了什么
 
-### 去Worker的Settings选选项卡中绑定KV Namespace
+### 更好看的 UI
 
-Bind an instance of a KV Namespace to access its data in a Worker.
+- **全新的视觉语言**：暖纸色底、酸性青柠与珊瑚橙点缀，衬线大标题搭配等宽数字，像一张有性格的编辑海报，而不是又一个模板化后台。
+- **原生支持深浅色主题**：跟随系统，也可以手动切换并记住选择；两种主题都是独立调校的配色。
+- **从零手写的响应式界面**：手机、平板、桌面三档布局，已检查 320px–1920px 宽度，无横向溢出。
+- **告别旧版外部依赖**：不再从 CDN 加载 Bootstrap、jQuery、Popper、blueimp-md5 或远程 `main.min.js`。样式、交互和二维码引擎全部内嵌进 Worker，页面更快、更稳定，也不怕第三方 CDN 抽风。
+- **完整的交互反馈**：输入校验、加载状态、错误抖动、复制成功态、Toast 提示、结果面板入场动画、二维码弹窗、键盘焦点样式，并尊重 `prefers-reduced-motion`。
+- **不再只有一张表单**：新增最近生成记录、短链结果面板、一键复制、原链接访问、二维码弹窗与 PNG 下载，以及重新设计的 404 页面。
 
-![img](readme/20201205232536.png)
+<p align="center">
+  <img src="docs/screenshots/result-light.png" alt="生成短链后的结果面板与本地记录" width="61%">
+  <img src="docs/screenshots/qr-light.png" alt="二维码弹窗" width="35%">
+</p>
 
-### 其中Variable name填写`LINKS`, KV namespace填写你刚刚创建的命名空间
+<p align="center"><sub>也提供了 <a href="docs/screenshots/home-mobile.png">手机端预览图</a>。</sub></p>
 
-Where Variable name should set as `LINKS` and KV namespace is the namespace you just created in the first step.
+### 更可靠的逻辑
 
-![img](readme/20201205232704.png)
+| 方面 | 旧版 | 现在 |
+| --- | --- | --- |
+| 部署方式 | Worker 运行时还要从 jsDelivr 拉取页面和脚本 | 单个 `index.js` 内含全部代码与界面，运行时不依赖任何外部资源 |
+| 数据结构 | `mode;time;url` 字符串，URL 里的分号会被截断 | JSON v2 记录，仍兼容旧记录；旧 URL 中的分号可以完整保留 |
+| 短链生成 | `Math.random()`、未声明的循环变量、无限递归 | Web Crypto 无偏随机、重试与长度递增、达到上限优雅报错 |
+| 链接校验 | 一条宽松正则 | `URL` 解析 + 仅允许 `http(s)`，拒绝凭据、控制字符、自指链接与黑名单域名，规范化后保存 |
+| 接口语义 | 所有响应都是 HTTP 200 + `text/html`，用字符串判断错误 | 正确的 HTTP 状态码、`application/json`、稳定错误码 `{ ok, code, error }` |
+| 管理认证 | 默认硬编码密码，MD5(url + password) 可重放 | 默认关闭管理功能；需显式配置 `PASSWORD` Secret；HTTPS 下传密码或 Bearer Token，SHA-256 摘要后常量时间比较 |
+| 自定义后缀 | 直接写入任意 KV key，可覆盖任何记录 | 仅管理员可用；2–32 位白名单字符、自动小写、保留字校验；冲突返回 409，需 `overwrite: true` 才覆盖 |
+| 有效期 | 只有全局超时 | 保留全局演示超时，另加管理员按链接设置有效期；精确判断过期，KV TTL 仅作自动清理 |
+| 防滥用 | 白名单 + 演示模式 | 全部保留，另加 `BLOCKED_HOSTS`、`MAX_URL_LENGTH`、请求体大小限制、可配置 CORS 来源和 CSP 等安全响应头 |
+| 数据安全 | 用户输入拼进 HTML | 所有动态内容用 `textContent` 渲染；历史记录从 localStorage 读回时也会重新校验 URL 与结构 |
 
-### 复制本项目中的`index.js`的代码到Cloudflare Worker 
+### 一些新想法，已经落地
 
-Copy the `index.js` code from this project to Cloudflare Worker. 
+- **短链二维码**：使用内嵌的 [qrcode-generator](https://github.com/kazuhikoarase/qrcode-generator) 在浏览器本地生成，不把链接发给任何第三方二维码 API；支持下载 1024×1024 PNG。
+- **高级选项抽屉**：普通访客只看到「粘贴 → 生成」；管理员展开高级选项后可以设置自定义后缀、有效期，并显式选择是否覆盖旧链接。
+- **本地历史记录**：最近 6 条短链保存在当前浏览器的 localStorage，可复制、再次查看二维码、单条移除或全部清空。它只是浏览历史，不会上传到服务器；移除本地记录不会删除线上短链。
+- **可访问的细节**：原生 `<dialog>`、语义化表单标签、`aria-live` 提示、键盘可操作的自定义控件、清晰的 `:focus-visible` 和减少动效支持。
+- **友好的错误页**：不存在的短链不再是裸 HTML，而是与主站同一套设计语言的 404 页面。
 
-### 调整超时设置
+## 功能一览
 
-演示模式生成的短链接超时无法访问，  
-白名单或者密码正确情况超时设置无效，  
-修改脚本开头的变量*shorten_timeout*, 单位毫秒，0表示不设置超时，
+- 访客演示模式：无需密码即可缩短链接，默认 10 分钟自动过期
+- 管理员模式：自定义后缀、永久有效或按 1 小时 / 6 小时 / 1 天 / 7 天 / 30 天过期
+- 白名单域名：访客生成的链接永不过期，关闭演示模式后仍可使用
+- 域名黑名单、URL 长度上限、请求大小限制
+- 302 跳转，`Cache-Control: no-store`，`X-Robots-Tag: noindex, nofollow`
+- 深浅色主题、响应式布局、二维码、本地历史
+- 旧版 KV 数据无缝读取
+- 零 npm 运行时依赖，单文件可部署
+- 70+ 个自动化测试
 
-### 调整白名单
+## 部署
 
-白名单中的域名设置短链接无视超时，  
-修改脚本开头的变量*white_list*, 是个json数组，写顶级域名就可以，自动通过顶级域名和所有二级域名，
+### 方式一：Cloudflare 控制台（最简单，无需本地构建）
 
-### 关闭演示模式
+1. 登录 Cloudflare Dashboard，进入 **Storage & Databases → KV**，创建一个命名空间（例如 `short-links`）。
+2. 进入 **Workers & Pages**，创建一个 Worker（例如 `my-short-links`）。
+3. 在该 Worker 的 **Settings → Bindings** 添加一个 **KV namespace** 绑定：
+   - Variable name 必须是 **`LINKS`**
+   - KV namespace 选择第 1 步创建的空间
+4. 打开 Worker 的在线编辑器，用本项目根目录的 [`index.js`](index.js) 全部替换默认代码，然后 **Deploy**。
+   - 这个文件已经是构建好的最终产物，内含后端和整个界面，不需要再上传其他文件。
+5. 在 **Settings → Variables and Secrets** 中配置需要的变量（见下一节）。建议至少用 **Secret** 类型添加 `PASSWORD`，不要使用旧项目的默认密码。
+6. 访问 `https://<你的-worker>.workers.dev/` 即可看到新界面。可在 **Settings → Domains & Routes** 绑定自定义域名。
 
-只有演示模式开启才允许访客无密码添加非白名单地址，超时短链接会失效，  
-修改脚本开头的变量*demo_mode*，为true开启演示，为false无密码且非白名单请求不受理，
+> 方式一不需要安装 Node.js、Wrangler 或任何本地依赖，只需要浏览器和 Cloudflare 账号。
 
-### 自动删除演示记录
+### 方式二：Wrangler CLI
 
-针对演示模式开启情况下的超时失效的短链接记录是否自动删除，  
-修改脚本开头的变量*remove_completely*，为true自动删除超时的演示短链接记录，否则仅是标记过期，以便在后台查询历史记录，
+```bash
+# 1. 创建 KV 命名空间，把输出的 id 填入 wrangler.toml
+npx wrangler kv namespace create LINKS
 
-### 修改密码
+# 2. 复制示例配置并修改其中的 KV id
+cp wrangler.toml.example wrangler.toml
 
-网页有个隐藏输入框可以输入密码，  
-密码正确情况无视白名单和超时设置，且支持自定义短链接，  
-修改脚本开头的变量*password*，这个私密信息比较建议直接在环境变量里配置，
+# 3. 把管理密码保存为 Secret（推荐，不要写进 wrangler.toml）
+npx wrangler secret put PASSWORD
 
-### 修改短链长度
+# 4. 部署
+npx wrangler deploy
+```
 
-短链长度就是随机生成的key也就是短链接的path部分的长度，  
-长度不够时容易出现重复，遇到重复时会自动延长，  
-修改脚本开头的变量*default_len*,
+本地已存在 `wrangler.toml` 时也可以直接 `npx wrangler deploy`。修改源码后需先执行 `npm run build`，再部署根目录生成的 `index.js`。
 
-### 以上几个配置都可以在worker -> 设置 -> 环境变量中配置，key均为对应大写，
+### 环境变量
 
-![img](readme/cfWorderEnvironment.png)
+所有配置都在 Worker 的变量或 Secret 中设置；代码里不再有硬编码的管理密码。
 
-### 点击Save and Deploy
+| 变量名 | 默认值 | 说明 |
+| --- | --- | --- |
+| `LINKS` | 无（必填） | KV 命名空间绑定，变量名必须为 `LINKS` |
+| `PASSWORD` | 空 | 管理密码，建议设为 Secret。未配置时管理功能关闭，任何人都不能使用自定义后缀/有效期，也不会匹配旧默认密码 |
+| `DEMO_MODE` | `true` | `true` 允许访客无密码创建非白名单短链（按全局超时过期）；`false` 时仅管理员或白名单域名可用 |
+| `SHORTEN_TIMEOUT` | `1000 * 60 * 10` | 演示短链有效期，单位毫秒；兼容乘法表达式；`0` 表示不过期 |
+| `DEFAULT_LEN` | `6` | 随机短码长度，允许 3–16，冲突时自动加长重试 |
+| `REMOVE_COMPLETELY` | `true` | 是否让 KV 的 `expirationTtl` 自动清理过期记录；`false` 则保留记录但访问时仍判定为过期 |
+| `WHITE_LIST` | `[]` | 白名单域名，JSON 数组或逗号分隔。匹配自身及所有子域名；访客生成的这些域名短链不过期，且不受 `DEMO_MODE=false` 限制 |
+| `BLOCKED_HOSTS` | `[]` | 禁止缩短的域名，JSON 数组或逗号分隔，匹配自身及所有子域名 |
+| `DEMO_NOTICE` | 见下文 | 开启演示模式时显示在界面上的提示文字 |
+| `MAX_URL_LENGTH` | `4096` | 允许的最长 URL 字符数，范围 256–16384 |
+| `CORS_ORIGIN` | `*` | API 的 `Access-Control-Allow-Origin`，部署为公开 API 时建议改为自己的前端来源 |
 
-Click Save and Deploy
+`DEMO_NOTICE` 默认值：
 
-# Demo
-https://020.name
- 
-Note: Because someone abuse this demo website, all the generated link may be deleted at any time. For long-term use, please deploy your own.
+```text
+注意：为防止示例服务被人滥用，故所有由 demo 网站生成的链接随时可能失效，如需长期使用请自行搭建。
+```
 
-注意：由于该示例服务被人滥用，用于转发诈骗网站，故所有由demo网站生成的链接随时可能失效，如需长期使用请自行搭建。
+`WHITE_LIST` 示例（可直接粘贴到 Cloudflare 变量里）：
 
-## 感谢
-项目基于[xyTom/Url-Shorten-Worker](https://github.com/xyTom/Url-Shorten-Worker)[(MIT)](https://github.com/xyTom/Url-Shorten-Worker/blob/main/LICENSE)  
-1. 改进了正则匹配，
-1. 添加了超时判断处理，
-1. 添加了白名单支持，
-1. 添加了演示模式，
-1. 添加了隐藏密码支持，
-1. 添加了隐藏自定义短链接支持，
-1. 所有配置可以脱离脚本在环境变量配置，
-1. 支持回车键提交，
-1. 生成的短链接包含协议https，
-1. 添加了短链长度设置和自动延长，
-1. 支持开关自动删除演示过期记录，
+```json
+["example.com","mycompany.cn"]
+```
+
+> `GITHUB_REPO` 与 `GITHUB_VERSION` 已不再需要：页面不再从 jsDelivr 的 GitHub 路径加载。
+
+## 从旧版本迁移
+
+1. **先备份现有 Worker 代码与 KV 数据。**
+2. 把根目录新的 [`index.js`](index.js) 覆盖到 Worker 并部署。KV 绑定名继续保持 `LINKS`。
+3. 旧记录仍然可读：最初的纯 URL 记录、`mode;timestamp;url` 记录、以及新 JSON 记录都会自动识别；旧演示链接的过期规则和白名单绕过保持兼容。
+4. 在变量/Secret 中设置新的 `PASSWORD`。旧版默认密码 `AoEiuV020 yes` 已移除，旧前端发送的 MD5 `hash` 字段也不再作为管理凭证。
+5. 如之前依赖默认白名单（旧作者自己的域名），请用 `WHITE_LIST` 显式配置你自己的域名。新版默认为空数组，不再附带任何个人域名。
+6. 清空/刷新旧访问地址的缓存不是必须的，但若你使用自定义域名并配置了缓存规则，建议部署后清一次缓存再确认新页面生效。
+
+## 本地开发与测试
+
+要求 Node.js 20+。项目没有需要 `npm install` 的运行时依赖，二维码库已内嵌在 `src/client/vendor/`。
+
+```bash
+npm run dev     # 构建并启动 http://127.0.0.1:8787 本地预览（内存 KV）
+npm test        # 构建并运行全部自动化测试
+npm run build   # 从 src/ 重新生成根目录 index.html 与 index.js
+```
+
+- `npm run dev` 的本地预览密码默认为 `admin`，仅用于本机演示；数据在进程退出后消失。可用环境变量覆盖，例如：`PORT=9000 PASSWORD=my-secret npm run dev`。
+- 直接打开根目录生成的 `index.html` 只能看静态界面；表单需要 Worker/本地预览服务提供 `/api/*`。
+- 运行 `npm test` 时会先生成最新产物，再以真实的 Fetch `Request`/`Response` 调用生成的 Worker，并用内存 KV 覆盖 TTL、旧数据、认证、路由与错误分支。
+- 根目录产物另外通过了 `wrangler deploy --dry-run` 打包检查，并在 Wrangler 的本地 workerd 运行时里实际验证了首页、创建、跳转和管理功能关闭时的响应。
+
+### 目录结构
+
+```text
+.
+├── index.js                    # 构建产物：可直接部署的单文件 Worker（后端 + 内嵌 UI）
+├── index.html                  # 构建产物：内联样式/脚本的静态页面，便于预览与审阅
+├── src/
+│   ├── worker.js               # Worker 源码：路由、校验、KV、认证、配置
+│   └── client/
+│       ├── index.html          # 页面结构模板
+│       ├── styles.css          # 全部视觉样式与响应式规则
+│       ├── app.js              # 表单、主题、历史、复制、二维码、弹窗逻辑
+│       └── vendor/qrcode.js    # qrcode-generator 2.0.4（MIT，保留原版权头）
+├── scripts/
+│   ├── build.mjs               # 零依赖构建脚本：把 CSS/JS/二维码库内联进 HTML 和 Worker
+│   └── dev.mjs                 # 零依赖本地预览服务器（Node http + 内存 KV）
+├── test/worker.test.js         # node:test 自动化测试
+├── docs/screenshots/           # README 预览图
+├── API.md                      # API 文档
+└── wrangler.toml.example       # Wrangler 配置示例
+```
+
+**请不要直接编辑根目录的 `index.js` / `index.html`**，它们是生成文件；修改 `src/` 后运行 `npm run build` 即可。
+
+## API
+
+完整的请求参数、响应结构、错误码和 curl 示例见 **[API.md](API.md)**。
+
+最简单的调用：
+
+```bash
+curl -X POST https://your-worker.workers.dev/api/shorten \
+  -H 'Content-Type: application/json' \
+  -d '{"url":"https://example.com/a/very/long/link"}'
+```
+
+```json
+{
+  "ok": true,
+  "status": 200,
+  "key": "/aB3dE9",
+  "shortUrl": "https://your-worker.workers.dev/aB3dE9",
+  "url": "https://example.com/a/very/long/link",
+  "alias": "aB3dE9",
+  "createdAt": 1766574000000,
+  "expiresAt": 1766574600000
+}
+```
+
+## 设计取舍与注意事项
+
+- **KV 是最终一致的**：Cloudflare KV 写入后在其他边缘节点可能有短暂传播延迟，这是平台特性。若需要强一致的点击统计或事务，请改用 Durable Objects / D1；作为短链跳转，KV 的读多写少模型已经足够。
+- **没有做点击统计**：每次跳转都写 KV 会很快耗尽免费写入额度，也会让跳转变慢，所以本版故意保持纯读跳转。本地历史只是“我生成过什么”，不是访问分析。
+- **演示站防滥用**：`BLOCKED_HOSTS` 可以在应用层挡掉已知恶意域名，但公开的演示服务还应配合 Cloudflare WAF / Turnstile / 速率限制。长期自用建议设置 `DEMO_MODE=false` 并配置 `PASSWORD`。
+- **管理密码的传输**：浏览器通过 HTTPS 将密码放在 POST JSON 中，或 API 客户端使用 `Authorization: Bearer`；请勿在纯 HTTP 或把密码写进 URL 查询参数。密码不会写入 KV、不会返回给前端，也不应出现在日志里。
+- **二维码**：二维码只在浏览器本地由短链 URL 生成；PNG 下载是 1024×1024 的高分辨率图，并已用独立解码器验证内容与短链完全一致。
+- **浏览器要求**：现代常青浏览器（Chrome / Edge / Safari / Firefox 近期版本）。原生 `<dialog>`、CSS 变量、`color-mix` 回退均已处理；非常老的浏览器不保证完整视觉效果。
+
+## 致谢与许可
+
+- 项目基于 [xyTom/Url-Shorten-Worker](https://github.com/xyTom/Url-Shorten-Worker) 的 [MIT](https://github.com/xyTom/Url-Shorten-Worker/blob/main/LICENSE) 实现，并由 [AoEiuV020](https://github.com/AoEiuV020) 长期维护；原版权声明保留在 [LICENSE](LICENSE) 中。
+- 二维码生成使用 [Kazuhiko Arase / qrcode-generator](https://github.com/kazuhikoarase/qrcode-generator) 2.0.4，MIT License，原版权头保留在 `src/client/vendor/qrcode.js`。
+- 本项目同样以 MIT License 发布。

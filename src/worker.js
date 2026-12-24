@@ -1,0 +1,597 @@
+// Worker source for 020 短链. `npm run build` bundles this file and the UI into the root index.js.
+const VERSION = '2.0.0';
+const UI_HTML = /*__UI_HTML__*/ '';
+
+const DEFAULT_TIMEOUT = 1000 * 60 * 10;
+const DEFAULT_LEN = 6;
+const MAX_URL_LENGTH = 4096;
+const MAX_BODY_BYTES = 32 * 1024;
+const KEY_ALPHABET = '23456789abcdefghjkmnpqrstuvwxyzABCDEFGHJKMNPQRSTUVWXYZ';
+const RESERVED_ALIASES = new Set(['api', 'admin', 'favicon', 'index', 'robots']);
+const DEFAULT_NOTICE = '注意：为防止示例服务被人滥用，故所有由 demo 网站生成的链接随时可能失效，如需长期使用请自行搭建。';
+
+class HttpError extends Error {
+  constructor(status, code, message) {
+    super(message);
+    this.name = 'HttpError';
+    this.status = status;
+    this.code = code;
+  }
+}
+
+function parseBoolean(value, fallback) {
+  if (value === undefined || value === null || value === '') return fallback;
+  if (typeof value === 'boolean') return value;
+  return String(value).trim().toLowerCase() === 'true';
+}
+
+function parseInteger(value, fallback, min, max) {
+  const parsed = Number.parseInt(value, 10);
+  if (!Number.isFinite(parsed)) return fallback;
+  return Math.min(max, Math.max(min, parsed));
+}
+
+/** 支持旧版写法，例如 "1000 * 60 * 10"。 */
+function parseMilliseconds(value, fallback) {
+  if (value === undefined || value === null || value === '') return fallback;
+  if (typeof value === 'number') {
+    return Number.isFinite(value) && value >= 0 ? Math.floor(value) : fallback;
+  }
+  const raw = String(value).trim();
+  if (!raw) return fallback;
+  const factors = raw.split('*').map((part) => Number(part.trim()));
+  if (!factors.length || factors.some((part) => !Number.isFinite(part) || part < 0)) return fallback;
+  const result = factors.reduce((total, part) => total * part, 1);
+  return Number.isFinite(result) ? Math.floor(result) : fallback;
+}
+
+function normalizeDomain(domain) {
+  return String(domain || '').trim().toLowerCase().replace(/^\*\./, '').replace(/^\.+/, '').replace(/\.+$/, '');
+}
+
+/** 支持 JSON 数组或逗号分隔的域名列表；配置写错时返回空列表，避免整个站点不可用。 */
+function parseDomainList(value) {
+  if (value === undefined || value === null || value === '') return [];
+  if (Array.isArray(value)) return value.map(normalizeDomain).filter(Boolean);
+  const text = String(value).trim();
+  if (!text) return [];
+  let items;
+  if (text.startsWith('[')) {
+    try {
+      items = JSON.parse(text);
+    } catch {
+      return [];
+    }
+    if (!Array.isArray(items)) return [];
+  } else {
+    items = text.split(/[,\n]/);
+  }
+  return items.map(normalizeDomain).filter(Boolean);
+}
+
+function getConfig(env) {
+  const source = env || {};
+  return {
+    password: typeof source.PASSWORD === 'string' ? source.PASSWORD : '',
+    shortenTimeout: parseMilliseconds(source.SHORTEN_TIMEOUT, DEFAULT_TIMEOUT),
+    defaultLen: parseInteger(source.DEFAULT_LEN, DEFAULT_LEN, 3, 16),
+    demoMode: parseBoolean(source.DEMO_MODE, true),
+    removeCompletely: parseBoolean(source.REMOVE_COMPLETELY, true),
+    whiteList: parseDomainList(source.WHITE_LIST),
+    blockedHosts: parseDomainList(source.BLOCKED_HOSTS),
+    demoNotice: source.DEMO_NOTICE !== undefined ? String(source.DEMO_NOTICE) : DEFAULT_NOTICE,
+    corsOrigin: typeof source.CORS_ORIGIN === 'string' && source.CORS_ORIGIN ? source.CORS_ORIGIN : '*',
+    maxUrlLength: parseInteger(source.MAX_URL_LENGTH, MAX_URL_LENGTH, 256, 16384),
+  };
+}
+
+function corsHeaders(config) {
+  const headers = {
+    'Access-Control-Allow-Origin': config.corsOrigin,
+    'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+    'Access-Control-Allow-Headers': 'Content-Type, Authorization',
+    'Access-Control-Max-Age': '86400',
+  };
+  if (config.corsOrigin !== '*') headers.Vary = 'Origin';
+  return headers;
+}
+
+function jsonResponse(data, status, config, extraHeaders) {
+  return new Response(JSON.stringify(data), {
+    status,
+    headers: {
+      'Content-Type': 'application/json; charset=utf-8',
+      'Cache-Control': 'no-store',
+      'X-Content-Type-Options': 'nosniff',
+      ...corsHeaders(config),
+      ...(extraHeaders || {}),
+    },
+  });
+}
+
+function errorResponse(status, code, message, config, extraHeaders) {
+  return jsonResponse({ ok: false, status, code, error: message }, status, config, extraHeaders);
+}
+
+function withSecurityHeaders(headers) {
+  return {
+    'X-Content-Type-Options': 'nosniff',
+    'Referrer-Policy': 'no-referrer',
+    'Permissions-Policy': 'camera=(), microphone=(), geolocation=()',
+    'Content-Security-Policy': [
+      "default-src 'none'",
+      "script-src 'unsafe-inline'",
+      "style-src 'unsafe-inline'",
+      "img-src 'self' data: blob:",
+      "connect-src 'self'",
+      "font-src 'self' data:",
+      "base-uri 'none'",
+      "form-action 'self'",
+      "frame-ancestors 'none'",
+    ].join('; '),
+    ...headers,
+  };
+}
+
+function htmlResponse(html, status, config, headOnly) {
+  return new Response(headOnly ? null : html, {
+    status: status || 200,
+    headers: withSecurityHeaders({
+      'Content-Type': 'text/html; charset=utf-8',
+      'Cache-Control': status && status !== 200 ? 'no-store' : 'no-cache',
+    }),
+  });
+}
+
+function getKv(env) {
+  const kv = env && env.LINKS;
+  if (!kv || typeof kv.get !== 'function' || typeof kv.put !== 'function') {
+    throw new HttpError(500, 'KV_NOT_BOUND', '服务端尚未绑定 LINKS KV 命名空间，请先完成配置。');
+  }
+  return kv;
+}
+
+function isHostInList(hostname, list) {
+  const host = normalizeDomain(hostname);
+  if (!host) return false;
+  return list.some((entry) => host === entry || host.endsWith(`.${entry}`));
+}
+
+function checkWhite(hostname, config) {
+  return isHostInList(hostname, config.whiteList);
+}
+
+function checkBlocked(hostname, config) {
+  return isHostInList(hostname, config.blockedHosts);
+}
+
+function randomKey(length) {
+  const limit = 256 - (256 % KEY_ALPHABET.length);
+  let result = '';
+  while (result.length < length) {
+    const bytes = new Uint8Array(length * 2);
+    crypto.getRandomValues(bytes);
+    for (const byte of bytes) {
+      if (byte < limit) result += KEY_ALPHABET[byte % KEY_ALPHABET.length];
+      if (result.length === length) break;
+    }
+  }
+  return result;
+}
+
+async function generateKey(kv, config) {
+  for (let attempt = 0; attempt < 12; attempt += 1) {
+    const length = Math.min(16, config.defaultLen + Math.floor(attempt / 4));
+    const key = randomKey(length);
+    if (!(await kv.get(key))) return key;
+  }
+  throw new HttpError(503, 'KEY_GENERATION_FAILED', '暂时无法生成唯一短链，请稍后重试。');
+}
+
+async function digestText(text) {
+  const bytes = new TextEncoder().encode(text);
+  return new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
+}
+
+/** 把两份输入先做等长摘要，再逐字节比较，避免按字符提前返回。 */
+async function safeEqual(input, expected) {
+  const [left, right] = await Promise.all([digestText(input), digestText(expected)]);
+  if (left.length !== right.length) return false;
+  let difference = 0;
+  for (let index = 0; index < left.length; index += 1) {
+    difference |= left[index] ^ right[index];
+  }
+  return difference === 0;
+}
+
+async function resolveAdmin(request, body, config) {
+  let candidate = null;
+  const authorization = request.headers.get('Authorization');
+  if (authorization) {
+    const match = /^Bearer\s+(.+)$/i.exec(authorization.trim());
+    if (!match) return { provided: true, valid: false, disabled: !config.password, malformed: true };
+    candidate = match[1];
+  } else if (typeof body.password === 'string' && body.password.length > 0) {
+    candidate = body.password;
+  }
+
+  if (candidate === null || candidate === '') return { provided: false, valid: false, disabled: !config.password };
+  if (!config.password) return { provided: true, valid: false, disabled: true };
+  return { provided: true, valid: await safeEqual(candidate, config.password), disabled: false };
+}
+
+async function readJsonBody(request) {
+  const declaredLength = Number(request.headers.get('Content-Length'));
+  if (Number.isFinite(declaredLength) && declaredLength > MAX_BODY_BYTES) {
+    throw new HttpError(413, 'PAYLOAD_TOO_LARGE', '请求内容过大。');
+  }
+  let text;
+  try {
+    text = await request.text();
+  } catch {
+    throw new HttpError(400, 'INVALID_BODY', '无法读取请求内容。');
+  }
+  if (new TextEncoder().encode(text).length > MAX_BODY_BYTES) {
+    throw new HttpError(413, 'PAYLOAD_TOO_LARGE', '请求内容过大。');
+  }
+  if (!text.trim()) throw new HttpError(400, 'INVALID_JSON', '请求内容不能为空。');
+  let parsed;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    throw new HttpError(400, 'INVALID_JSON', '请求内容不是合法的 JSON。');
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new HttpError(400, 'INVALID_JSON', '请求内容必须是 JSON 对象。');
+  }
+  return parsed;
+}
+
+function validateTargetUrl(rawUrl, config, requestUrl) {
+  if (typeof rawUrl !== 'string') throw new HttpError(400, 'INVALID_URL', '请输入要缩短的链接。');
+  const value = rawUrl.trim();
+  if (!value) throw new HttpError(400, 'INVALID_URL', '请输入要缩短的链接。');
+  if (value.length > config.maxUrlLength) {
+    throw new HttpError(400, 'URL_TOO_LONG', `链接过长，最多支持 ${config.maxUrlLength} 个字符。`);
+  }
+  if (/[\u0000-\u001f\u007f]/.test(value)) throw new HttpError(400, 'INVALID_URL', '链接中包含不支持的控制字符。');
+
+  let parsed;
+  try {
+    parsed = new URL(value);
+  } catch {
+    throw new HttpError(400, 'INVALID_URL', '链接格式不正确，请输入完整网址。');
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    throw new HttpError(400, 'INVALID_URL', '仅支持 http:// 或 https:// 开头的链接。');
+  }
+  if (!parsed.hostname) throw new HttpError(400, 'INVALID_URL', '链接缺少有效的域名。');
+  if (parsed.username || parsed.password) {
+    throw new HttpError(400, 'INVALID_URL', '链接中不能包含用户名或密码。');
+  }
+  const targetHost = parsed.hostname.toLowerCase().replace(/\.+$/, '');
+  const currentHost = requestUrl.hostname.toLowerCase().replace(/\.+$/, '');
+  if (targetHost === currentHost) {
+    throw new HttpError(400, 'SELF_LINK', '不能把当前短链站点自身缩短为短链。');
+  }
+  if (checkBlocked(parsed.hostname, config)) {
+    throw new HttpError(400, 'BLOCKED_HOST', '该域名已被当前站点屏蔽。');
+  }
+  return { href: parsed.href, hostname: parsed.hostname.toLowerCase() };
+}
+
+function validateAlias(rawAlias) {
+  if (typeof rawAlias !== 'string') throw new HttpError(400, 'INVALID_ALIAS', '自定义后缀必须是字符串。');
+  const alias = rawAlias.trim().toLowerCase();
+  if (!/^[a-z0-9][a-z0-9_-]{1,31}$/.test(alias)) {
+    throw new HttpError(400, 'INVALID_ALIAS', '自定义后缀需为 2–32 位小写字母、数字、- 或 _，且以字母或数字开头。');
+  }
+  if (RESERVED_ALIASES.has(alias)) throw new HttpError(400, 'RESERVED_ALIAS', '这个后缀是系统保留字，请换一个。');
+  return alias;
+}
+
+function parseExpiresIn(value) {
+  if (value === undefined || value === null || value === '' || value === 0 || value === '0') return 0;
+  const seconds = Number(value);
+  if (!Number.isFinite(seconds) || seconds < 0) throw new HttpError(400, 'INVALID_EXPIRY', '有效期设置无效。');
+  if (seconds > 0 && seconds < 60) throw new HttpError(400, 'INVALID_EXPIRY', '有效期至少为 60 秒。');
+  if (seconds > 10 * 365 * 24 * 60 * 60) throw new HttpError(400, 'INVALID_EXPIRY', '有效期不能超过 10 年。');
+  return Math.floor(seconds);
+}
+
+/** 兼容旧版 `mode;timestamp;url` 与更早的纯 URL 数据。 */
+function parseStoredRecord(raw) {
+  if (!raw) return null;
+  let record = null;
+  if (raw.startsWith('{')) {
+    try {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed.url === 'string' && parsed.url.length > 0) {
+        record = {
+          url: parsed.url,
+          legacy: false,
+          owner: parsed.owner === 'admin' ? 'admin' : 'guest',
+          createdAt: Number.isFinite(parsed.createdAt) ? parsed.createdAt : Date.now(),
+          expiresAt: Number.isFinite(parsed.expiresAt) ? parsed.expiresAt : null,
+        };
+      }
+    } catch {
+      return null;
+    }
+  } else {
+    const match = /^(\d+);(\d+);(https?:\/\/[\s\S]+)$/i.exec(raw);
+    if (match) {
+      record = {
+        url: match[3],
+        legacy: true,
+        owner: Number(match[1]) === 0 ? 'admin' : 'guest',
+        createdAt: Number(match[2]),
+        expiresAt: null,
+      };
+    } else if (/^https?:\/\//i.test(raw)) {
+      // 最初版本只存了 URL 本身，没有过期时间。
+      record = { url: raw, legacy: true, owner: 'admin', createdAt: 0, expiresAt: null };
+    }
+  }
+  if (!record) return null;
+  try {
+    const parsed = new URL(record.url);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
+    record.hostname = parsed.hostname.toLowerCase();
+  } catch {
+    return null;
+  }
+  return record;
+}
+
+function effectiveExpiresAt(record, config) {
+  if (!record.legacy) return record.expiresAt;
+  if (record.owner === 'admin') return null;
+  if (config.shortenTimeout <= 0) return null;
+  if (checkWhite(record.hostname, config)) return null;
+  return (record.createdAt || 0) + config.shortenTimeout;
+}
+
+function isExpired(record, config, now) {
+  const expiresAt = effectiveExpiresAt(record, config);
+  return expiresAt !== null && (now || Date.now()) >= expiresAt;
+}
+
+async function loadTarget(kv, key, config) {
+  const raw = await kv.get(key);
+  if (!raw) return null;
+  const record = parseStoredRecord(raw);
+  if (!record) return null;
+  if (isExpired(record, config)) {
+    if (config.removeCompletely && typeof kv.delete === 'function') {
+      try {
+        await kv.delete(key);
+      } catch {
+        // 清理失败不影响本次 404；KV 的 expirationTtl 通常已经处理。
+      }
+    }
+    return null;
+  }
+  return record;
+}
+
+async function handleShorten(request, env, config) {
+  const body = await readJsonBody(request);
+  const auth = await resolveAdmin(request, body, config);
+  if (auth.malformed) throw new HttpError(401, 'INVALID_PASSWORD', '管理凭证格式不正确。');
+  if (auth.provided && auth.disabled) {
+    throw new HttpError(403, 'ADMIN_DISABLED', '此站点未配置管理密码，管理功能不可用。');
+  }
+  if (auth.provided && !auth.valid) throw new HttpError(401, 'INVALID_PASSWORD', '管理密码不正确。');
+
+  const rawAlias = body.key !== undefined && body.key !== null ? body.key : body.alias;
+  const hasAlias = typeof rawAlias === 'string' ? rawAlias.trim().length > 0 : rawAlias !== undefined && rawAlias !== null;
+  const expiresIn = parseExpiresIn(body.expiresIn);
+  const adminOnlyFeature = hasAlias || expiresIn > 0;
+  if (adminOnlyFeature && !auth.valid) {
+    if (!config.password) throw new HttpError(403, 'ADMIN_DISABLED', '此站点未配置管理密码，管理功能不可用。');
+    throw new HttpError(403, 'ADMIN_REQUIRED', '自定义后缀与有效期仅管理员可用，请先填写正确的管理密码。');
+  }
+
+  const requestUrl = new URL(request.url);
+  const target = validateTargetUrl(body.url, config, requestUrl);
+  const admin = auth.valid;
+  const whitelisted = checkWhite(target.hostname, config);
+  if (!admin && !config.demoMode && !whitelisted) {
+    throw new HttpError(403, 'DEMO_DISABLED', '站点已关闭演示模式，仅管理员或白名单域名可以创建短链。');
+  }
+
+  const kv = getKv(env);
+  let key;
+  let overwrite = false;
+  if (admin && hasAlias) {
+    key = validateAlias(rawAlias);
+    overwrite = body.overwrite === true;
+    const existingRaw = await kv.get(key);
+    if (existingRaw && !overwrite) {
+      const existing = parseStoredRecord(existingRaw);
+      if (existing && !isExpired(existing, config, Date.now())) {
+        throw new HttpError(409, 'ALIAS_TAKEN', '这个后缀已被占用，换一个试试，或勾选覆盖已有短链。');
+      }
+    }
+  } else {
+    key = await generateKey(kv, config);
+  }
+
+  const now = Date.now();
+  let expiresAt = null;
+  if (admin) {
+    if (expiresIn > 0) expiresAt = now + expiresIn * 1000;
+  } else if (config.shortenTimeout > 0 && !whitelisted) {
+    expiresAt = now + config.shortenTimeout;
+  }
+
+  const record = {
+    v: 2,
+    url: target.href,
+    createdAt: now,
+    owner: admin ? 'admin' : 'guest',
+    expiresAt,
+  };
+  const options = {};
+  if (expiresAt !== null && config.removeCompletely) {
+    options.expirationTtl = Math.max(60, Math.ceil((expiresAt - now) / 1000));
+  }
+  try {
+    await kv.put(key, JSON.stringify(record), options);
+  } catch (error) {
+    console.error('KV write failed:', error && error.message ? error.message : error);
+    throw new HttpError(503, 'KV_WRITE_FAILED', '短链保存失败，请稍后重试。');
+  }
+
+  return jsonResponse({
+    ok: true,
+    status: 200,
+    key: `/${key}`,
+    shortUrl: `${requestUrl.origin}/${key}`,
+    url: target.href,
+    alias: key,
+    createdAt: now,
+    expiresAt,
+  }, 200, config);
+}
+
+function notFoundPage() {
+  return `<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>链接走丢了 · 020 短链</title>
+<style>
+  :root{color-scheme:light dark;--paper:#f3f0e6;--card:#fbf9f2;--ink:#161813;--muted:#5d6156;--lime:#c8f23d;--line:#161813}
+  @media (prefers-color-scheme:dark){:root{--paper:#0d0f0c;--card:#171b15;--ink:#f3f0e4;--muted:#b3b7a7;--lime:#c9f44a;--line:#f3f0e4}}
+  *{box-sizing:border-box}
+  body{margin:0;min-height:100vh;display:grid;place-items:center;padding:24px;background:var(--paper);color:var(--ink);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif}
+  .card{width:min(100%,560px);background:var(--card);border:1.5px solid var(--line);border-radius:28px;padding:42px 36px;box-shadow:9px 10px 0 var(--line);text-align:center}
+  .mark{width:62px;height:62px;margin:0 auto 24px;border-radius:18px;display:grid;place-items:center;background:var(--lime);color:#161813;font:800 22px/1 ui-monospace,monospace;transform:rotate(-5deg)}
+  .code{font:700 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;letter-spacing:.18em;color:#e05a3c;margin:0 0 14px}
+  h1{margin:0;font-size:clamp(30px,6vw,42px);letter-spacing:-.04em;line-height:1.15}
+  p{margin:16px auto 28px;max-width:24em;color:var(--muted);line-height:1.8;font-size:15px}
+  a{display:inline-flex;align-items:center;justify-content:center;min-height:48px;padding:0 26px;background:var(--lime);color:#161813;border:1.5px solid #161813;border-radius:14px;text-decoration:none;font-weight:800;box-shadow:4px 5px 0 var(--line);transition:transform .18s ease}
+  a:hover{transform:translate(-2px,-2px)}
+  @media (max-width:520px){.card{padding:34px 22px;border-radius:24px;box-shadow:6px 7px 0 var(--line)}}
+  @media (prefers-reduced-motion:reduce){a{transition:none}}
+</style>
+</head>
+<body>
+  <main class="card">
+    <div class="mark">020</div>
+    <p class="code">404 · LINK NOT FOUND</p>
+    <h1>这条链接走丢了。</h1>
+    <p>它可能从未存在，也可能已经到期被自动清理。检查一下地址，或者回到首页再生成一条新的。</p>
+    <a href="/">← 返回 020 短链</a>
+  </main>
+</body>
+</html>`;
+}
+
+async function handleRequest(request, env) {
+  const method = request.method.toUpperCase();
+  const requestUrl = new URL(request.url);
+  const pathname = requestUrl.pathname;
+  const config = getConfig(env);
+
+  if (method === 'OPTIONS') {
+    return new Response(null, { status: 204, headers: corsHeaders(config) });
+  }
+
+  if (pathname === '/' || pathname === '/index.html') {
+    if (method === 'POST' && pathname === '/') return handleShorten(request, env, config);
+    if (method !== 'GET' && method !== 'HEAD') {
+      return errorResponse(405, 'METHOD_NOT_ALLOWED', '不支持的请求方法。', config);
+    }
+    return htmlResponse(UI_HTML, 200, config, method === 'HEAD');
+  }
+
+  if (pathname === '/api/info') {
+    if (method !== 'GET' && method !== 'HEAD') return errorResponse(405, 'METHOD_NOT_ALLOWED', '不支持的请求方法。', config);
+    const payload = {
+      ok: true,
+      name: '020 短链',
+      version: VERSION,
+      demoMode: config.demoMode,
+      notice: config.demoNotice,
+      defaultTtlMs: config.shortenTimeout,
+      defaultLen: config.defaultLen,
+      adminEnabled: Boolean(config.password),
+      maxUrlLength: config.maxUrlLength,
+    };
+    if (method === 'HEAD') {
+      return new Response(null, { status: 200, headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', ...corsHeaders(config) } });
+    }
+    return jsonResponse(payload, 200, config);
+  }
+
+  if (pathname === '/api/health') {
+    if (method !== 'GET' && method !== 'HEAD') return errorResponse(405, 'METHOD_NOT_ALLOWED', '不支持的请求方法。', config);
+    if (method === 'HEAD') return new Response(null, { status: 200, headers: { 'Cache-Control': 'no-store' } });
+    return jsonResponse({ ok: true, status: 200, version: VERSION, time: new Date().toISOString() }, 200, config);
+  }
+
+  if (pathname === '/api/shorten') {
+    if (method !== 'POST') return errorResponse(405, 'METHOD_NOT_ALLOWED', '该接口仅支持 POST。', config, { Allow: 'POST, OPTIONS' });
+    return handleShorten(request, env, config);
+  }
+
+  if (pathname.startsWith('/api/')) {
+    return errorResponse(404, 'API_NOT_FOUND', '接口不存在。', config);
+  }
+
+  if (pathname === '/favicon.ico') {
+    return new Response(null, { status: 204, headers: { 'Cache-Control': 'public, max-age=86400' } });
+  }
+
+  if (method === 'GET' || method === 'HEAD') {
+    const segments = pathname.split('/').filter(Boolean);
+    if (segments.length === 1) {
+      let key;
+      try {
+        key = decodeURIComponent(segments[0]);
+      } catch {
+        return htmlResponse(notFoundPage(), 404, config, method === 'HEAD');
+      }
+      if (key && !key.includes('/') && key.length <= 128) {
+        const kv = getKv(env);
+        const record = await loadTarget(kv, key, config);
+        if (record) {
+          return new Response(null, {
+            status: 302,
+            headers: {
+              Location: record.url,
+              'Cache-Control': 'no-store',
+              'Referrer-Policy': 'no-referrer',
+              'X-Robots-Tag': 'noindex, nofollow',
+            },
+          });
+        }
+      }
+    }
+    return htmlResponse(notFoundPage(), 404, config, method === 'HEAD');
+  }
+
+  return errorResponse(405, 'METHOD_NOT_ALLOWED', '不支持的请求方法。', config);
+}
+
+export default {
+  async fetch(request, env) {
+    let config = getConfig({});
+    try {
+      config = getConfig(env);
+      return await handleRequest(request, env);
+    } catch (error) {
+      if (error instanceof HttpError) {
+        if (error.status >= 500) console.error(`${error.code}: ${error.message}`);
+        return errorResponse(error.status, error.code, error.message, config);
+      }
+      console.error('Unhandled worker error:', error && error.stack ? error.stack : error);
+      return errorResponse(500, 'INTERNAL_ERROR', '服务暂时出了点问题，请稍后再试。', config);
+    }
+  },
+};

@@ -1,0 +1,304 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>020 短链 — 把长链接，说短一点</title>
+  <meta name="description" content="020 短链：一个自托管的无服务器短链接工具。支持自定义后缀、有效期、二维码与本地历史记录，运行在 Cloudflare Workers 之上。">
+  <meta name="theme-color" content="#f3f0e6">
+  <meta name="color-scheme" content="light dark">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='17' fill='%23161813'/%3E%3Cpath d='M26 38l12-12M24.5 30.5l-4.2 4.2a8 8 0 0011.3 11.3l4.2-4.2M39.5 33.5l4.2-4.2a8 8 0 00-11.3-11.3l-4.2 4.2' fill='none' stroke='%23c8f23d' stroke-width='4.4' stroke-linecap='round'/%3E%3Ccircle cx='49' cy='15' r='5' fill='%23ff6b4a'/%3E%3C/svg%3E">
+  <script>
+    (function () {
+      try {
+        var saved = localStorage.getItem('shortlink.theme.v1');
+        var prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+        document.documentElement.dataset.theme = saved === 'dark' || saved === 'light' ? saved : (prefersDark ? 'dark' : 'light');
+      } catch (error) {
+        document.documentElement.dataset.theme = 'light';
+      }
+    })();
+  </script>
+  <style>/*__STYLES__*/</style>
+</head>
+<body>
+  <div class="backdrop" aria-hidden="true">
+    <div class="grid-layer"></div>
+    <div class="orb orb-lime"></div>
+    <div class="orb orb-coral"></div>
+    <div class="grain"></div>
+  </div>
+
+  <header class="site-header container">
+    <a class="brand" href="/" aria-label="020 短链首页">
+      <span class="brand-mark" aria-hidden="true">
+        <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
+      </span>
+      <span class="brand-copy">
+        <span class="brand-name">020<span class="brand-punctuation">.</span></span>
+        <span class="brand-caption">短链 / LINK STUDIO</span>
+      </span>
+    </a>
+    <nav class="header-actions" aria-label="页面操作">
+      <a class="recent-link" href="#recent">
+        <span class="recent-link-dot" aria-hidden="true"></span>
+        <span>最近记录</span>
+        <span class="recent-count" id="headerHistoryCount">0</span>
+      </a>
+      <a class="icon-button" href="https://github.com/GWen124/Url-Shorten-Worker" target="_blank" rel="noopener noreferrer" aria-label="在 GitHub 查看项目" title="GitHub">
+        <svg viewBox="0 0 24 24" width="19" height="19" fill="currentColor" aria-hidden="true"><path d="M12 .7a11.3 11.3 0 0 0-3.57 22.02c.56.1.77-.25.77-.55v-2.15c-3.14.68-3.8-1.33-3.8-1.33-.51-1.31-1.26-1.66-1.26-1.66-1.03-.7.08-.69.08-.69 1.14.08 1.74 1.17 1.74 1.17 1.01 1.74 2.66 1.24 3.31.95.1-.74.4-1.24.72-1.53-2.51-.29-5.15-1.26-5.15-5.58 0-1.23.44-2.24 1.17-3.03-.12-.29-.51-1.44.11-3 0 0 .95-.3 3.11 1.16a10.8 10.8 0 0 1 5.66 0c2.16-1.46 3.11-1.16 3.11-1.16.62 1.56.23 2.71.11 3 .73.79 1.17 1.8 1.17 3.03 0 4.33-2.65 5.28-5.17 5.57.41.35.77 1.04.77 2.1v3.11c0 .3.2.66.78.55A11.3 11.3 0 0 0 12 .7Z"/></svg>
+      </a>
+      <button class="icon-button theme-toggle" id="themeToggle" type="button" aria-label="切换深浅色主题" title="切换主题">
+        <svg class="icon-sun" viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4.2"/><path d="M12 2.5v2.2M12 19.3v2.2M4.5 12H2.3M21.7 12h-2.2M5.7 5.7 4.2 4.2M19.8 19.8l-1.5-1.5M18.3 5.7l1.5-1.5M4.2 19.8l1.5-1.5"/></svg>
+        <svg class="icon-moon" viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.8 14.2A8.6 8.6 0 0 1 9.8 3.2a8.6 8.6 0 1 0 11 11Z"/></svg>
+      </button>
+    </nav>
+  </header>
+
+  <main class="container">
+    <section class="hero" aria-labelledby="heroTitle">
+      <div class="hero-copy">
+        <p class="eyebrow reveal" style="--delay: .05s">
+          <span class="eyebrow-dot" aria-hidden="true"></span>
+          SELF-HOSTED URL SHORTENER
+          <span class="eyebrow-slash" aria-hidden="true">/</span>
+          <span>EST. 2020</span>
+        </p>
+        <h1 class="hero-title reveal" id="heroTitle" style="--delay: .12s">
+          把长链接，
+          <span class="headline-accent">说短一点。
+            <svg class="headline-stroke" viewBox="0 0 420 24" preserveAspectRatio="none" aria-hidden="true"><path d="M6 15.5C74 6.5 142 18.5 212 11.5c55-5.5 111-6 202 2.5"/></svg>
+          </span>
+        </h1>
+        <p class="hero-lead reveal" style="--delay: .2s">
+          少一点冗长，多一点从容。把拖沓的网址收进一小段干净的链接里——复制、分享、扫码，一气呵成。
+        </p>
+        <ul class="feature-list reveal" style="--delay: .28s" aria-label="功能特点">
+          <li class="feature-item">
+            <span class="feature-index">01</span>
+            <strong>边缘加速</strong>
+            <span>边缘节点加速，快人一步</span>
+          </li>
+          <li class="feature-item">
+            <span class="feature-index">02</span>
+            <strong>随心定制</strong>
+            <span>后缀、有效期，自由掌控</span>
+          </li>
+          <li class="feature-item">
+            <span class="feature-index">03</span>
+            <strong>扫码即达</strong>
+            <span>每条短链自带高清二维码</span>
+          </li>
+        </ul>
+      </div>
+
+      <div class="composer-wrap reveal" style="--delay: .18s">
+        <div class="sticker" aria-hidden="true">
+          <span>SHORT</span>
+          <svg viewBox="0 0 24 12" width="24" height="12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M1 6h21M17 1.5 22 6l-5 4.5"/></svg>
+          <span>SWEET</span>
+        </div>
+
+        <section class="composer-card" aria-labelledby="composerTitle">
+          <div class="card-topline">
+            <span class="status-pill"><span class="status-dot" aria-hidden="true"></span><span id="statusText">服务在线 · 即刻可用</span></span>
+            <span class="card-serial" aria-hidden="true">NO. 020 / VOL. 02</span>
+          </div>
+          <div class="card-heading">
+            <h2 id="composerTitle">缩短一个链接</h2>
+            <p>粘贴长网址，剩下的交给我。</p>
+          </div>
+
+          <form id="shortenForm" novalidate autocomplete="off">
+            <label class="sr-only" for="urlInput">要缩短的长链接</label>
+            <div class="url-field" id="urlField">
+              <span class="url-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
+              </span>
+              <input id="urlInput" name="url" type="url" inputmode="url" placeholder="https://example.com/一条很长很长的链接..." autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="4096" required aria-describedby="urlHint">
+              <button class="field-icon-button" id="clearUrlBtn" type="button" aria-label="清空输入" title="清空" hidden>
+                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>
+              </button>
+              <button class="paste-button" id="pasteBtn" type="button">
+                <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="8" y="8" width="11" height="12" rx="2.5"/><path d="M16 8V6.5A2.5 2.5 0 0 0 13.5 4h-7A2.5 2.5 0 0 0 4 6.5v8A2.5 2.5 0 0 0 6.5 17H8"/></svg>
+                <span>粘贴</span>
+              </button>
+            </div>
+            <div class="field-meta">
+              <span class="field-hint" id="urlHint" aria-live="polite">支持 http:// 与 https:// 链接</span>
+              <button class="advanced-toggle" id="advancedToggle" type="button" aria-expanded="false" aria-controls="advancedPanel">
+                <span>高级选项</span>
+                <span class="advanced-badge" id="advancedBadge" hidden>已设置</span>
+                <svg class="chevron" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+              </button>
+            </div>
+
+            <div class="advanced-panel" id="advancedPanel" hidden>
+              <div class="advanced-inner">
+                <div class="field-group">
+                  <label for="aliasInput">自定义后缀 <span class="label-note">需管理密码</span></label>
+                  <div class="prefix-field">
+                    <span class="prefix" id="shortPrefix" aria-hidden="true">/</span>
+                    <input id="aliasInput" name="alias" type="text" placeholder="my-link" maxlength="32" autocomplete="off" autocapitalize="off" spellcheck="false">
+                  </div>
+                </div>
+                <div class="field-group">
+                  <label for="passwordInput">管理密码</label>
+                  <div class="password-field">
+                    <input id="passwordInput" name="password" type="password" placeholder="输入管理密码" maxlength="256" autocomplete="off">
+                    <button class="password-toggle" id="passwordToggle" type="button" aria-label="显示密码" title="显示或隐藏密码">
+                      <svg class="eye-open" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12Z"/><circle cx="12" cy="12" r="3"/></svg>
+                      <svg class="eye-closed" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3l18 18M10.6 6.1A9.8 9.8 0 0 1 12 6c6 0 9.5 6 9.5 6a15 15 0 0 1-2.2 3M6.2 7.4A15.7 15.7 0 0 0 2.5 12S6 18 12 18c1.2 0 2.3-.2 3.3-.6M9.9 9.9a3 3 0 0 0 4.2 4.2"/></svg>
+                    </button>
+                  </div>
+                </div>
+                <div class="field-group field-full">
+                  <label for="expirySelect">有效期 <span class="label-note">仅管理链接</span></label>
+                  <div class="select-wrap">
+                    <select id="expirySelect" name="expiresIn">
+                      <option value="0">永久有效</option>
+                      <option value="3600">1 小时</option>
+                      <option value="21600">6 小时</option>
+                      <option value="86400">1 天</option>
+                      <option value="604800">7 天</option>
+                      <option value="2592000">30 天</option>
+                    </select>
+                    <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+                  </div>
+                </div>
+                <label class="checkbox-row field-full" for="overwriteToggle">
+                  <input id="overwriteToggle" type="checkbox">
+                  <span class="checkbox-box" aria-hidden="true"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg></span>
+                  <span>若后缀已存在，覆盖原链接</span>
+                </label>
+                <p class="advanced-note field-full" id="adminNote">填写管理密码后，可使用自定义后缀与有效期。</p>
+              </div>
+            </div>
+
+            <button class="submit-button" id="submitBtn" type="submit">
+              <span class="submit-label" id="submitLabel">生成短链</span>
+              <span class="submit-icon" aria-hidden="true">
+                <svg class="submit-arrow" viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 17 17 7M8 7h9v9"/></svg>
+                <span class="spinner" hidden></span>
+              </span>
+            </button>
+          </form>
+
+          <div class="notice-bar" id="noticeBar" hidden>
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 7.7v.2"/></svg>
+            <span id="noticeText"></span>
+          </div>
+
+          <div class="result-panel" id="resultPanel" tabindex="-1" aria-live="polite" hidden>
+            <div class="result-kicker">
+              <span class="result-check" aria-hidden="true">
+                <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>
+              </span>
+              <span>短链已就绪</span>
+              <span class="result-expiry" id="resultExpiry"></span>
+            </div>
+            <div class="result-link-row">
+              <a class="result-url" id="shortUrlLink" href="#" target="_blank" rel="noopener noreferrer"></a>
+              <button class="copy-button" id="copyBtn" type="button">
+                <svg class="copy-icon" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2.4"/><path d="M5 15H4.5A1.5 1.5 0 0 1 3 13.5v-9A1.5 1.5 0 0 1 4.5 3h9A1.5 1.5 0 0 1 15 4.5V5"/></svg>
+                <svg class="check-icon" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>
+                <span id="copyBtnLabel">复制</span>
+              </button>
+            </div>
+            <div class="result-actions">
+              <button class="result-ghost-button" id="qrBtn" type="button">
+                <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="3.5" width="6.5" height="6.5" rx="1.2"/><rect x="14" y="3.5" width="6.5" height="6.5" rx="1.2"/><rect x="3.5" y="14" width="6.5" height="6.5" rx="1.2"/><path d="M14 14h2.7v2.7H14zM17.8 17.8h2.7v2.7h-2.7zM17.8 14h2.7M14 20.5h1.2M20.5 17.8v-1.2"/></svg>
+                <span>二维码</span>
+              </button>
+              <a class="result-ghost-button" id="openBtn" href="#" target="_blank" rel="noopener noreferrer">
+                <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 4h6v6M20 4l-9 9M18 14v4.5a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 4 18.5v-11A1.5 1.5 0 0 1 5.5 6H10"/></svg>
+                <span>访问原链接</span>
+              </a>
+            </div>
+          </div>
+        </section>
+      </div>
+    </section>
+
+    <section class="recent-section" id="recent" aria-labelledby="recentTitle">
+      <div class="section-heading">
+        <div class="section-title-group">
+          <span class="section-kicker">( RECENTLY SHORTENED )</span>
+          <h2 id="recentTitle">最近生成</h2>
+        </div>
+        <button class="clear-history-button" id="clearHistoryBtn" type="button" hidden>清空本地记录</button>
+      </div>
+      <div class="history-list" id="historyList"></div>
+    </section>
+  </main>
+
+  <footer class="site-footer container">
+    <p class="footer-copy"><span class="footer-mark" aria-hidden="true"></span>© <span id="footerYear">2025</span> 020 短链 <span class="footer-sep">/</span> Less link, more life.</p>
+    <nav class="footer-links" aria-label="页脚链接">
+      <a href="https://github.com/GWen124/Url-Shorten-Worker/blob/main/API.md" target="_blank" rel="noopener noreferrer">API 文档</a>
+      <a href="https://github.com/GWen124/Url-Shorten-Worker" target="_blank" rel="noopener noreferrer">GitHub</a>
+      <span class="footer-tech">Cloudflare Workers × KV</span>
+    </nav>
+  </footer>
+
+  <dialog class="qr-dialog" id="qrDialog" aria-labelledby="qrTitle">
+    <div class="qr-sheet">
+      <button class="qr-close" id="qrClose" type="button" aria-label="关闭二维码弹窗">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>
+      </button>
+      <p class="qr-kicker">SCAN ME / 扫一扫</p>
+      <h3 id="qrTitle">扫码打开短链</h3>
+      <div class="qr-frame">
+        <canvas id="qrCanvas" width="1024" height="1024" role="img" aria-label="短链二维码"></canvas>
+      </div>
+      <p class="qr-url" id="qrUrl"></p>
+      <div class="qr-actions">
+        <button class="qr-button qr-button-primary" id="qrDownload" type="button">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12M7 10l5 5 5-5M4 20h16"/></svg>
+          下载 PNG
+        </button>
+        <button class="qr-button" id="qrCopy" type="button">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2.4"/><path d="M5 15H4.5A1.5 1.5 0 0 1 3 13.5v-9A1.5 1.5 0 0 1 4.5 3h9A1.5 1.5 0 0 1 15 4.5V5"/></svg>
+          复制链接
+        </button>
+      </div>
+    </div>
+  </dialog>
+
+  <div class="toast-region" id="toastRegion" role="status" aria-live="polite" aria-atomic="true"></div>
+
+  <template id="historyItemTemplate">
+    <article class="history-item">
+      <div class="history-top">
+        <div class="history-badge" aria-hidden="true"><span class="history-badge-letter"></span></div>
+        <div class="history-info">
+          <a class="history-short" target="_blank" rel="noopener noreferrer"></a>
+          <p class="history-original"></p>
+        </div>
+        <button class="history-remove" type="button" aria-label="从本地记录中移除" title="从本地记录中移除">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>
+        </button>
+      </div>
+      <div class="history-bottom">
+        <div class="history-meta">
+          <span class="history-time"></span>
+          <span class="history-expiry"></span>
+        </div>
+        <div class="history-actions">
+          <button class="history-action" type="button" data-action="copy">
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2.4"/><path d="M5 15H4.5A1.5 1.5 0 0 1 3 13.5v-9A1.5 1.5 0 0 1 4.5 3h9A1.5 1.5 0 0 1 15 4.5V5"/></svg>
+            复制
+          </button>
+          <button class="history-action" type="button" data-action="qr">
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="3.5" width="6.5" height="6.5" rx="1.2"/><rect x="14" y="3.5" width="6.5" height="6.5" rx="1.2"/><rect x="3.5" y="14" width="6.5" height="6.5" rx="1.2"/><path d="M14 14h2.7v2.7H14zM17.8 17.8h2.7v2.7h-2.7zM17.8 14h2.7M14 20.5h1.2M20.5 17.8v-1.2"/></svg>
+            二维码
+          </button>
+        </div>
+      </div>
+    </article>
+  </template>
+
+  <script>/*__QRCODE__*/</script>
+  <script>/*__APP_JS__*/</script>
+</body>
+</html>

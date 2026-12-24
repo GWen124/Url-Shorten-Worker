@@ -1,0 +1,22 @@
+# Copy to wrangler.toml and fill in your own KV namespace id.
+# Create a namespace with: npx wrangler kv namespace create LINKS
+name = "url-shorten-worker"
+main = "index.js"
+compatibility_date = "2025-01-01"
+workers_dev = true
+
+[vars]
+DEMO_MODE = "true"
+SHORTEN_TIMEOUT = "1000 * 60 * 10"
+DEFAULT_LEN = "6"
+REMOVE_COMPLETELY = "true"
+WHITE_LIST = "[]"
+BLOCKED_HOSTS = "[]"
+# Prefer `npx wrangler secret put PASSWORD` instead of putting a password here.
+# Add optional non-secret tuning here, for example:
+# MAX_URL_LENGTH = "4096"
+# CORS_ORIGIN = "https://your-frontend.example"
+
+[[kv_namespaces]]
+binding = "LINKS"
+id = "REPLACE_WITH_YOUR_KV_NAMESPACE_ID"
