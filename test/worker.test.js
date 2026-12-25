@@ -72,6 +72,12 @@ describe('pages and metadata', () => {
     assert.match(html, /--font-sans: "Orbitron", "Noto Sans SC"/);
     assert.match(html, /data-theme-option="system"/);
     assert.match(html, /跟随系统/);
+    assert.match(html, /公众短链有效期/);
+    assert.match(html, /id="publicExpirySelect" disabled/);
+    assert.match(html, /<option value="259200" selected>3 天（默认）<\/option>/);
+    assert.match(html, /自定义后缀有效期/);
+    assert.match(html, /id="expirySelect"[^>]*disabled/);
+    assert.equal((html.match(/<option value="259200">3 天<\/option>/g) || []).length, 1);
     assert.match(html, /020 短链/);
     assert.match(html, /id="shortenForm"/);
     assert.match(html, /id="qrDialog"/);
@@ -105,9 +111,9 @@ describe('pages and metadata', () => {
     assert.equal(response.headers.get('Cache-Control'), 'no-store');
     const info = await readJson(response);
     assert.equal(info.ok, true);
-    assert.equal(info.version, '2.2.1');
+    assert.equal(info.version, '2.3.0');
     assert.equal(info.demoMode, true);
-    assert.equal(info.defaultTtlMs, 600000);
+    assert.equal(info.defaultTtlMs, 259200000);
     assert.equal(info.defaultLen, 6);
     assert.equal(info.adminEnabled, true);
     assert.equal(info.maxUrlLength, 4096);
@@ -153,11 +159,11 @@ describe('guest shortening', () => {
     assert.equal(body.url, 'https://example.com/articles/hello?ref=020&lang=zh#top');
     assert.equal(body.alias, body.key.slice(1));
     assert.ok(body.createdAt >= before && body.createdAt <= after);
-    assert.ok(body.expiresAt >= before + 600000 && body.expiresAt <= after + 600000);
+    assert.equal(body.expiresAt, body.createdAt + 259200000);
 
     const stored = env.LINKS.puts[0];
     assert.equal(stored.key, body.alias);
-    assert.equal(stored.options.expirationTtl, 600);
+    assert.equal(stored.options.expirationTtl, 259200);
     const record = JSON.parse(stored.value);
     assert.equal(record.v, 2);
     assert.equal(record.owner, 'guest');
@@ -459,21 +465,55 @@ describe('admin features', () => {
     assert.equal((await call(env, '/again')).headers.get('Location'), 'https://new.example/');
   });
 
-  test('admin can set a custom expiry; owner admin ignores demo TTL by default', async () => {
+  test('admin custom alias can set a custom expiry or remain permanent by default', async () => {
     const env = makeEnv();
     const before = Date.now();
     let response = await postJson(env, { url: 'https://example.com/temp', key: 'temp', password: ADMIN_PASSWORD, expiresIn: 3600 });
     let body = await readJson(response);
     assert.ok(body.expiresAt >= before + 3600000 && body.expiresAt <= Date.now() + 3600000);
     let put = env.LINKS.puts.at(-1);
+    assert.equal(put.key, 'temp');
     assert.equal(put.options.expirationTtl, 3600);
     assert.equal(JSON.parse(put.value).owner, 'admin');
 
-    response = await postJson(env, { url: 'https://example.com/forever', password: ADMIN_PASSWORD });
+    response = await postJson(env, { url: 'https://example.com/forever', key: 'forever', password: ADMIN_PASSWORD });
     body = await readJson(response);
+    assert.equal(response.status, 200);
+    assert.equal(body.alias, 'forever');
     assert.equal(body.expiresAt, null);
     put = env.LINKS.puts.at(-1);
+    assert.equal(put.key, 'forever');
     assert.deepEqual(put.options, {});
+  });
+
+  test('authenticated admin without a custom alias still uses the public default expiry', async () => {
+    const env = makeEnv({ SHORTEN_TIMEOUT: '1000 * 60 * 60' });
+    const before = Date.now();
+    const response = await postJson(env, { url: 'https://example.com/random', password: ADMIN_PASSWORD });
+    const body = await readJson(response);
+    assert.equal(response.status, 200);
+    assert.notEqual(body.alias, 'random');
+    assert.equal(body.expiresAt - body.createdAt, 3600000);
+    assert.ok(body.expiresAt >= before + 3600000);
+    const put = env.LINKS.puts.at(-1);
+    assert.equal(put.key, body.alias);
+    assert.equal(put.options.expirationTtl, 3600);
+    assert.equal(JSON.parse(put.value).owner, 'admin');
+  });
+
+  test('admin can override the public default expiry for a random link, including permanent', async () => {
+    const env = makeEnv();
+    let response = await postJson(env, { url: 'https://example.com/random-temp', password: ADMIN_PASSWORD, expiresIn: 604800 });
+    let body = await readJson(response);
+    assert.equal(response.status, 200);
+    assert.equal(body.expiresAt - body.createdAt, 604800000);
+    assert.equal(env.LINKS.puts.at(-1).options.expirationTtl, 604800);
+
+    response = await postJson(env, { url: 'https://example.com/random-forever', password: ADMIN_PASSWORD, expiresIn: 0 });
+    body = await readJson(response);
+    assert.equal(response.status, 200);
+    assert.equal(body.expiresAt, null);
+    assert.deepEqual(env.LINKS.puts.at(-1).options, {});
   });
 
   test('admin can shorten non-whitelisted domains when demo mode is off', async () => {
@@ -539,7 +579,7 @@ describe('legacy KV records', () => {
 
   test('expired legacy guest records return 404', async () => {
     const env = makeEnv();
-    env.LINKS.seed('old', `3;${Date.now() - 700000};https://example.com/old`);
+    env.LINKS.seed('old', `3;${Date.now() - 259200000 - 1000};https://example.com/old`);
     assert.equal((await call(env, '/old')).status, 404);
     assert.ok(env.LINKS.deleted.includes('old'));
   });

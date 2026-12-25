@@ -30,6 +30,7 @@
     shortPrefix: $('shortPrefix'),
     passwordInput: $('passwordInput'),
     passwordToggle: $('passwordToggle'),
+    publicExpirySelect: $('publicExpirySelect'),
     expirySelect: $('expirySelect'),
     overwriteToggle: $('overwriteToggle'),
     adminNote: $('adminNote'),
@@ -71,6 +72,7 @@
     qrUrl: '',
     loading: false,
     maxUrlLength: DEFAULT_MAX_URL_LENGTH,
+    publicDefaultExpiry: '259200',
   };
 
   let copyResetTimer = 0;
@@ -376,8 +378,22 @@
     el.clearUrlBtn.hidden = el.urlInput.value.length === 0;
   }
 
+  function syncExpiryControls() {
+    const hasPassword = el.passwordInput.value.length > 0;
+    const hasAlias = el.aliasInput.value.trim().length > 0;
+    // 两类有效期都必须先填写管理密码才能修改；填写自定义后缀后只使用下方的后缀有效期。
+    const publicDisabled = !hasPassword || hasAlias;
+    const customDisabled = !hasPassword || !hasAlias;
+    el.publicExpirySelect.disabled = publicDisabled;
+    el.publicExpirySelect.closest('.select-wrap').classList.toggle('is-disabled', publicDisabled);
+    el.expirySelect.disabled = customDisabled;
+    el.expirySelect.closest('.select-wrap').classList.toggle('is-disabled', customDisabled);
+  }
+
   function syncAdvancedBadge() {
-    const isCustomized = Boolean(el.aliasInput.value.trim() || el.passwordInput.value || el.expirySelect.value !== '0' || el.overwriteToggle.checked);
+    syncExpiryControls();
+    const hasAlias = el.aliasInput.value.trim().length > 0;
+    const isCustomized = Boolean(hasAlias || el.passwordInput.value || el.overwriteToggle.checked || (hasAlias && el.expirySelect.value !== '0'));
     el.advancedBadge.hidden = !isCustomized;
   }
 
@@ -750,11 +766,16 @@
     const payload = { url: raw };
     const password = el.passwordInput.value;
     const alias = el.aliasInput.value.trim();
-    const expiresIn = Number(el.expirySelect.value) || 0;
     if (password) payload.password = password;
-    if (alias) payload.key = alias;
-    if (expiresIn > 0) payload.expiresIn = expiresIn;
-    if (alias && el.overwriteToggle.checked) payload.overwrite = true;
+    if (alias) {
+      // 自定义后缀：默认永久，也可选择其他有效期；后端会先校验管理密码。
+      payload.key = alias;
+      if (password) payload.expiresIn = Number(el.expirySelect.value) || 0;
+      if (el.overwriteToggle.checked) payload.overwrite = true;
+    } else if (password && el.publicExpirySelect.value !== state.publicDefaultExpiry) {
+      // 管理员未填写自定义后缀时，可覆盖本条公众短链的默认有效期；显式传 0 表示改为永久。
+      payload.expiresIn = Number(el.publicExpirySelect.value) || 0;
+    }
 
     setLoading(true);
     try {
@@ -843,6 +864,25 @@
         state.maxUrlLength = info.maxUrlLength;
         el.urlInput.maxLength = info.maxUrlLength;
       }
+      if (Number.isFinite(info.defaultTtlMs) && info.defaultTtlMs >= 0) {
+        const defaultTtlMs = info.defaultTtlMs;
+        const defaultSeconds = Math.floor(defaultTtlMs / 1000);
+        const defaultValue = String(defaultSeconds);
+        const options = Array.from(el.publicExpirySelect.options);
+        options.forEach(function (option) {
+          option.textContent = option.textContent.replace('（默认）', '');
+        });
+        let defaultOption = options.find(function (option) { return option.value === defaultValue; });
+        if (!defaultOption) {
+          defaultOption = document.createElement('option');
+          defaultOption.value = defaultValue;
+          el.publicExpirySelect.appendChild(defaultOption);
+        }
+        const defaultLabel = defaultTtlMs > 0 ? formatDurationShort(defaultTtlMs) : '永久有效';
+        defaultOption.textContent = defaultLabel + '（默认）';
+        el.publicExpirySelect.value = defaultValue;
+        state.publicDefaultExpiry = defaultValue;
+      }
       if (info.demoMode) {
         el.statusText.textContent = '演示模式 · 即刻可用';
         if (info.notice) {
@@ -856,7 +896,7 @@
         el.noticeBar.hidden = true;
       }
       if (info.adminEnabled === false) {
-        el.adminNote.textContent = '当前站点未配置管理密码，自定义后缀与有效期暂不可用。';
+        el.adminNote.textContent = '当前站点未配置管理密码，自定义后缀与有效期调整暂不可用；公众短链仍使用默认有效期。';
         el.adminNote.classList.add('is-warning');
       }
     } catch (error) {

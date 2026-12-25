@@ -167,13 +167,29 @@
                   </div>
                 </div>
                 <div class="field-group field-full">
-                  <label for="expirySelect">有效期 <span class="label-note">仅管理链接</span></label>
-                  <div class="select-wrap">
-                    <select id="expirySelect" name="expiresIn">
-                      <option value="0">永久有效</option>
+                  <label for="publicExpirySelect">公众短链有效期 <span class="label-note">默认 3 天 · 修改需管理密码</span></label>
+                  <div class="select-wrap is-disabled">
+                    <select id="publicExpirySelect" disabled>
+                      <option value="259200" selected>3 天（默认）</option>
                       <option value="3600">1 小时</option>
                       <option value="21600">6 小时</option>
                       <option value="86400">1 天</option>
+                      <option value="604800">7 天</option>
+                      <option value="2592000">30 天</option>
+                      <option value="0">永久有效</option>
+                    </select>
+                    <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+                  </div>
+                </div>
+                <div class="field-group field-full">
+                  <label for="expirySelect">自定义后缀有效期 <span class="label-note">默认永久 · 需管理密码</span></label>
+                  <div class="select-wrap is-disabled">
+                    <select id="expirySelect" name="expiresIn" disabled>
+                      <option value="0">永久有效（默认）</option>
+                      <option value="3600">1 小时</option>
+                      <option value="21600">6 小时</option>
+                      <option value="86400">1 天</option>
+                      <option value="259200">3 天</option>
                       <option value="604800">7 天</option>
                       <option value="2592000">30 天</option>
                     </select>
@@ -185,7 +201,7 @@
                   <span class="checkbox-box" aria-hidden="true"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg></span>
                   <span>若后缀已存在，覆盖原链接</span>
                 </label>
-                <p class="advanced-note field-full" id="adminNote">填写管理密码后，可使用自定义后缀与有效期。</p>
+                <p class="advanced-note field-full" id="adminNote">公众短链默认 3 天；填写管理密码后，可调整两类短链的有效期并使用自定义后缀。</p>
               </div>
             </div>
 

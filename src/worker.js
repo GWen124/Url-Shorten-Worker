@@ -1,8 +1,8 @@
 // Worker source for 020 短链. `npm run build` bundles this file and the UI into the root index.js.
-const VERSION = '2.2.1';
+const VERSION = '2.3.0';
 const UI_HTML = /*__UI_HTML__*/ '';
 
-const DEFAULT_TIMEOUT = 1000 * 60 * 10;
+const DEFAULT_TIMEOUT = 1000 * 60 * 60 * 24 * 3;
 const DEFAULT_LEN = 6;
 const MAX_URL_LENGTH = 4096;
 const MAX_BODY_BYTES = 32 * 1024;
@@ -387,6 +387,8 @@ async function handleShorten(request, env, config) {
   const rawAlias = body.key !== undefined && body.key !== null ? body.key : body.alias;
   const hasAlias = typeof rawAlias === 'string' ? rawAlias.trim().length > 0 : rawAlias !== undefined && rawAlias !== null;
   const expiresIn = parseExpiresIn(body.expiresIn);
+  // 显式传入 0 表示管理员把随机短链改为永久；省略则继续使用公众默认有效期。
+  const hasExpiryInput = body.expiresIn !== undefined && body.expiresIn !== null && body.expiresIn !== '';
   const adminOnlyFeature = hasAlias || expiresIn > 0;
   if (adminOnlyFeature && !auth.valid) {
     if (!config.password) throw new HttpError(403, 'ADMIN_DISABLED', '此站点未配置管理密码，管理功能不可用。');
@@ -420,7 +422,10 @@ async function handleShorten(request, env, config) {
 
   const now = Date.now();
   let expiresAt = null;
-  if (admin) {
+  // 公众随机短链默认使用全局有效期；管理员凭密码可覆盖随机短链或自定义后缀的有效期。
+  // 自定义后缀未指定有效期时默认永久；随机短链未指定时仍走公众默认，显式 expiresIn=0 才是永久。
+  const adminExpiryOverride = admin && (hasAlias || hasExpiryInput);
+  if (adminExpiryOverride) {
     if (expiresIn > 0) expiresAt = now + expiresIn * 1000;
   } else if (config.shortenTimeout > 0 && !whitelisted) {
     expiresAt = now + config.shortenTimeout;

@@ -32,12 +32,12 @@ Content-Type: application/json
 | --- | --- | --- | --- |
 | `url` | string | 是 | 目标网址，必须以 `http://` 或 `https://` 开头。会去除首尾空白并用 `URL` 规范化；不能包含用户名/密码，不能指向当前短链站点自身。长度上限由 `MAX_URL_LENGTH` 控制，默认 4096 |
 | `key` | string | 否 | 自定义后缀，仅管理员可用。会去除空白并转小写，需为 2–32 位小写字母、数字、`-` 或 `_`，且以字母或数字开头。`alias` 可作为同义词；留空则随机生成 |
-| `expiresIn` | number \| string | 否 | 仅管理员可用。有效期秒数；`0` 或省略表示永久。非零时至少 60 秒、最多 10 年（315360000 秒） |
+| `expiresIn` | number \| string | 否 | 仅管理员可用。有效期秒数，非零时至少 60 秒、最多 10 年（315360000 秒）。指定 `key` 时：省略或 `0` 表示自定义后缀永久有效；传非零秒数则按该值过期。未指定 `key` 时：省略表示继续使用公众默认有效期（`SHORTEN_TIMEOUT`，默认 3 天）；传非零秒数可覆盖本条随机短链的有效期；显式传 `0` 表示改为永久。访客传非零值仍返回 403 |
 | `overwrite` | boolean | 否 | 仅管理员且指定 `key` 时生效。默认 `false`：后缀已存在且未过期时返回 409；设为 `true` 才覆盖原记录 |
 | `password` | string | 否 | 管理密码。也可以用 `Authorization: Bearer <password>` 请求头，二者同时存在时以请求头为准 |
 | `hash` | string | 否 | **已废弃**。旧版的 `md5(url + password)` 凭证不再被接受 |
 
-> 普通访客不需要也不能指定 `key`、`expiresIn`。如果请求中带了任何非空密码或 Bearer 凭证但验证失败，会直接返回 401，而不会悄悄降级为访客请求。
+> 普通访客不需要也不能指定 `key` 或非零的 `expiresIn`，其随机短链自动使用公众默认有效期。更改任何有效期或使用自定义后缀都需要管理员凭证。如果请求中带了任何非空密码或 Bearer 凭证但验证失败，会直接返回 401，而不会悄悄降级为访客请求。
 
 管理密码对应的 Worker 配置项是 `PASSWORD`（推荐用 Secret）。**未配置 `PASSWORD` 时管理功能完全关闭**：既不存在默认密码，也不能使用自定义后缀或有效期；此时携带密码会得到 403 `ADMIN_DISABLED`。
 
@@ -71,10 +71,10 @@ HTTP `200 OK`：
 
 `expiresAt` 规则：
 
-- 访客 + 演示模式开启 + 非白名单域名：`createdAt + SHORTEN_TIMEOUT`（默认 10 分钟后）。
-- 访客 + 白名单域名：`null`，即使演示超时开启也不过期。
-- 管理员省略 `expiresIn` 或传 `0`：`null`，不受演示超时影响。
-- 管理员传 `expiresIn > 0`：`createdAt + expiresIn * 1000`。
+- 公众默认：普通访客或未指定自定义后缀，且未传 `expiresIn`，目标不在白名单时：`createdAt + SHORTEN_TIMEOUT`（默认 3 天）；`SHORTEN_TIMEOUT=0` 时为 `null`。
+- 白名单例外：没有显式覆盖有效期的请求，其目标域名命中白名单时 `null`，即使公众默认有效期开启也不过期。
+- 管理员自定义后缀：未传 `expiresIn` 或传 `0` 时 `null`（永久）；传非零值时为 `createdAt + expiresIn * 1000`。
+- 管理员未填自定义后缀：可传非零 `expiresIn` 覆盖本条随机短链的公众默认有效期；显式传 `0` 则改为永久。管理员省略 `expiresIn` 时仍使用公众默认有效期。
 
 ### 访客示例
 
@@ -93,7 +93,7 @@ curl -X POST https://url.example.com/api/shorten \
   "url": "https://example.com/a/very/long/path?utm_source=newsletter",
   "alias": "aB3dE9",
   "createdAt": 1766574000000,
-  "expiresAt": 1766574600000
+  "expiresAt": 1766833200000
 }
 ```
 
@@ -108,7 +108,7 @@ curl -X POST https://url.example.com/api/shorten \
 ```
 
 - `key` 被规范化为 `launch-2026`。
-- 7 天后过期。
+- `key` 为自定义后缀，未传 `expiresIn` 时默认永久；示例中的 `expiresIn: 604800` 表示按自定义有效期 7 天后过期。
 - 再次提交同一个 `key` 且不带 `overwrite` 会返回 409；确认要替换时加上 `"overwrite": true`。
 
 也可以把密码放在请求体里（同样必须走 HTTPS）：
@@ -133,6 +133,7 @@ curl -X POST https://url.example.com/api/shorten \
 | 自定义后缀格式不合法 | 400 | `INVALID_ALIAS` |
 | 自定义后缀为保留字（`api`、`admin`、`favicon`、`index`、`robots`） | 400 | `RESERVED_ALIAS` |
 | 有效期无效（负数、非数字、1–59 秒、超过 10 年） | 400 | `INVALID_EXPIRY` |
+| 访客尝试指定非零 `expiresIn`（即使未指定 `key`） | 403 | `ADMIN_REQUIRED` |
 | 请求体不是 JSON 对象 / 为空 / 语法错误 | 400 | `INVALID_JSON` |
 | 请求体超过 32 KiB | 413 | `PAYLOAD_TOO_LARGE` |
 | 密码错误或 Authorization 格式错误 | 401 | `INVALID_PASSWORD` |
@@ -174,10 +175,10 @@ GET /api/info
 {
   "ok": true,
   "name": "020 短链",
-  "version": "2.2.1",
+  "version": "2.3.0",
   "demoMode": true,
   "notice": "注意：为防止示例服务被人滥用，故所有由 demo 网站生成的链接随时可能失效，如需长期使用请自行搭建。",
-  "defaultTtlMs": 600000,
+  "defaultTtlMs": 259200000,
   "defaultLen": 6,
   "adminEnabled": true,
   "maxUrlLength": 4096
@@ -194,7 +195,7 @@ GET /api/health
 {
   "ok": true,
   "status": 200,
-  "version": "2.2.1",
+  "version": "2.3.0",
   "time": "2026-12-24T11:00:00.000Z"
 }
 ```
@@ -229,7 +230,7 @@ GET /:key
   "url": "https://example.com/launch",
   "createdAt": 1766574000000,
   "owner": "admin",
-  "expiresAt": 1766574600000
+  "expiresAt": 1766833200000
 }
 ```
 

@@ -264,6 +264,8 @@ html[data-theme-preference="dark"] .theme-toggle .icon-moon { opacity: 1; transf
 .select-wrap { position: relative; }
 .select-wrap select { width: 100%; height: 100%; padding: 0 34px 0 11px; border: 0; outline: 0; border-radius: inherit; background: transparent; color: var(--ink); font-size: 12.5px; font-weight: 600; appearance: none; -webkit-appearance: none; }
 .select-wrap select option { background: var(--card); color: var(--ink); }
+.select-wrap.is-disabled { opacity: .62; }
+.select-wrap select:disabled { cursor: not-allowed; opacity: 1; color: var(--ink); -webkit-text-fill-color: var(--ink); }
 .select-wrap > svg { position: absolute; right: 11px; top: 50%; transform: translateY(-50%); color: var(--ink-faint); pointer-events: none; }
 .checkbox-row { position: relative; display: inline-flex; align-items: center; gap: 8px; margin: 0; font-size: 11.5px; font-weight: 600; color: var(--ink-soft); cursor: pointer; user-select: none; }
 .checkbox-row input { position: absolute; z-index: 2; left: 0; top: 50%; width: 17px; height: 17px; margin: 0; transform: translateY(-50%); opacity: 0; cursor: pointer; }

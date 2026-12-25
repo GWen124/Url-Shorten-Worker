@@ -1,6 +1,6 @@
 {
   "name": "url-shorten-worker",
-  "version": "2.2.1",
+  "version": "2.3.0",
   "private": true,
   "type": "module",
   "description": "020 短链 — a polished, self-hosted serverless URL shortener for Cloudflare Workers + KV.",

@@ -33,7 +33,7 @@ const env = {
   PASSWORD: process.env.PASSWORD !== undefined ? process.env.PASSWORD : 'admin',
   DEMO_MODE: process.env.DEMO_MODE || 'true',
   REMOVE_COMPLETELY: process.env.REMOVE_COMPLETELY || 'true',
-  SHORTEN_TIMEOUT: process.env.SHORTEN_TIMEOUT || '1000 * 60 * 10',
+  SHORTEN_TIMEOUT: process.env.SHORTEN_TIMEOUT || '1000 * 60 * 60 * 24 * 3',
   DEFAULT_LEN: process.env.DEFAULT_LEN || '6',
   WHITE_LIST: process.env.WHITE_LIST || '[]',
   BLOCKED_HOSTS: process.env.BLOCKED_HOSTS || '',
