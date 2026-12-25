@@ -462,6 +462,11 @@ html[data-theme-preference="dark"] .theme-toggle .icon-moon { opacity: 1; transf
 .admin-create-note.is-warning { color: var(--ink); font-weight: 700; }
 .admin-create-button { flex: none; min-width: 158px; }
 .rule-card { margin-top: 18px; padding: 18px; border: 1px solid var(--field-border); border-radius: 16px; background: var(--advanced-bg); }
+.whitelist-permanent-toggle { align-items: flex-start; margin: 13px 0 12px; padding: 11px 12px; border: 1px solid var(--field-border); border-radius: 11px; background: var(--card-raised); line-height: 1.55; }
+.whitelist-permanent-toggle .checkbox-box { margin-top: 1px; }
+.whitelist-toggle-copy { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.whitelist-toggle-copy strong { color: var(--ink); font-size: 11.5px; font-weight: 750; }
+.whitelist-toggle-copy small { color: var(--ink-faint); font-size: 10.5px; font-weight: 500; line-height: 1.65; }
 .limit-form { margin-top: 14px; display: flex; flex-direction: column; gap: 13px; }
 .limit-toggle { align-self: flex-start; line-height: 1.65; }
 .limit-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
@@ -1017,10 +1022,15 @@ body.dialog-open { overflow: hidden; }
             <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l7 3v5.4c0 4.3-2.8 7.8-7 9.6-4.2-1.8-7-5.3-7-9.6V6l7-3Z"/><path d="m8.7 12 2.2 2.2 4.4-4.6"/></svg>
           </span>
           <div>
-            <h4 id="whitelistTitle">白名单 <span>永久有效</span></h4>
-            <p>命中的域名及其子域名生成的短链永久有效；移除域名会立即删除该域名下已有的全部短链记录。</p>
+            <h4 id="whitelistTitle">白名单 <span id="whitelistModeBadge">永久有效</span></h4>
+            <p id="whitelistDescription">命中的域名及其子域名生成的短链永久有效；移除域名会立即删除该域名下已有的全部短链记录。</p>
           </div>
         </div>
+        <label class="checkbox-row whitelist-permanent-toggle" for="whitelistPermanentToggle">
+          <input id="whitelistPermanentToggle" type="checkbox" checked>
+          <span class="checkbox-box" aria-hidden="true"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg></span>
+          <span class="whitelist-toggle-copy"><strong>白名单公众短链永久有效</strong><small>关闭后，白名单仍允许公众创建，但公众短链按公众默认有效期过期；仅管理员后台创建的白名单短链保持永久，并立即清理已有的公众白名单永久记录。</small></span>
+        </label>
         <form class="rule-add-form" id="whitelistForm" novalidate autocomplete="off">
           <label class="sr-only" for="whitelistInput">添加白名单域名</label>
           <input class="rule-input" id="whitelistInput" type="text" placeholder="例如：example.com" maxlength="300" autocapitalize="off" spellcheck="false">
@@ -3483,6 +3493,9 @@ var qrcode = function() {
     permanentList: $('permanentList'),
     permanentEmpty: $('permanentEmpty'),
     adminPermanentError: $('adminPermanentError'),
+    whitelistPermanentToggle: $('whitelistPermanentToggle'),
+    whitelistModeBadge: $('whitelistModeBadge'),
+    whitelistDescription: $('whitelistDescription'),
     whitelistForm: $('whitelistForm'),
     whitelistInput: $('whitelistInput'),
     whitelistAddBtn: $('whitelistAddBtn'),
@@ -3513,6 +3526,7 @@ var qrcode = function() {
     adminRulesLoading: false,
     adminCreating: false,
     adminLimits: { enabled: true, daily: 300, ipHour: 10, ipDay: 30, maxUrl: 1024 },
+    whitelistPermanentEnabled: true,
     permanentLinks: [],
     adminPermanentBusy: false,
     adminPermanentLoading: false,
@@ -4342,6 +4356,12 @@ var qrcode = function() {
   }
 
   function applyAdminLimits(data) {
+    if (typeof data.whitelistPermanentEnabled === 'boolean') state.whitelistPermanentEnabled = data.whitelistPermanentEnabled;
+    el.whitelistPermanentToggle.checked = state.whitelistPermanentEnabled;
+    safeText(el.whitelistModeBadge, state.whitelistPermanentEnabled ? '永久有效' : '仅管理员永久');
+    safeText(el.whitelistDescription, state.whitelistPermanentEnabled
+      ? '命中的域名及其子域名生成的短链永久有效；移除域名会立即删除该域名下已有的全部短链记录。'
+      : '命中的域名仍允许公众创建，但公众短链按公众默认有效期过期；仅管理员后台创建的白名单短链保持永久。移除域名仍会清除全部旧记录。');
     if (typeof data.publicCreateEnabled === 'boolean') state.adminLimits.enabled = data.publicCreateEnabled;
     if (Number.isFinite(data.publicDailyLimit)) state.adminLimits.daily = data.publicDailyLimit;
     if (Number.isFinite(data.publicIpHourLimit)) state.adminLimits.ipHour = data.publicIpHourLimit;
@@ -4608,6 +4628,7 @@ var qrcode = function() {
     el.publicTtlSelect.disabled = busy;
     el.publicTtlSaveBtn.disabled = busy;
     el.publicCreateEnabledToggle.disabled = busy;
+    el.whitelistPermanentToggle.disabled = busy;
     el.publicDailyLimit.disabled = busy;
     el.publicMaxUrlLength.disabled = busy;
     el.publicIpHourLimit.disabled = busy;
@@ -4811,12 +4832,13 @@ var qrcode = function() {
     if (notify) showToast('已退出管理员登录。');
   }
 
-  async function persistAdminRules(nextWhitelist, nextBlacklist, nextPublicTtlSeconds, context, nextLimits) {
+  async function persistAdminRules(nextWhitelist, nextBlacklist, nextPublicTtlSeconds, context, nextLimits, nextWhitelistPermanent) {
     if (state.adminRulesBusy || !state.adminCredential) return false;
     setAdminRulesBusy(true);
     try {
       const ttlSeconds = nextPublicTtlSeconds === undefined ? Number(state.publicDefaultExpiry) : nextPublicTtlSeconds;
       const limits = nextLimits || state.adminLimits;
+      const whitelistPermanent = nextWhitelistPermanent === undefined ? state.whitelistPermanentEnabled : nextWhitelistPermanent;
       const data = await adminFetch('/api/admin/settings', {
         method: 'POST',
         body: JSON.stringify({
@@ -4824,6 +4846,7 @@ var qrcode = function() {
           blacklist: nextBlacklist,
           publicTtlSeconds: ttlSeconds,
           publicCreateEnabled: limits.enabled,
+          whitelistPermanentEnabled: whitelistPermanent,
           publicDailyLimit: limits.daily,
           publicIpHourLimit: limits.ipHour,
           publicIpDayLimit: limits.ipDay,
@@ -4839,7 +4862,16 @@ var qrcode = function() {
       }
       applyAdminLimits(data);
       let message = '管理员设置已保存。';
-      if (context === 'ttl') {
+      if (context === 'whitelist-permanent') {
+        if (data.whitelistPermanentEnabled === false) {
+          const purged = Number.isFinite(data.removedWhitelistPermanentRecords) ? data.removedWhitelistPermanentRecords : 0;
+          message = purged > 0
+            ? '已关闭白名单公众永久，并立即清理 ' + purged + ' 条旧公众永久短链；之后公众短链按默认有效期过期。'
+            : '已关闭白名单公众永久；之后白名单的公众短链按默认有效期过期，管理员创建的仍为永久。';
+        } else {
+          message = '已开启白名单公众永久；之后命中白名单的公众短链也会永久有效。';
+        }
+      } else if (context === 'ttl') {
         const label = Number.isFinite(data.publicTtlMs) && data.publicTtlMs > 0 ? formatDurationShort(data.publicTtlMs) : '永久有效';
         message = '公众短链默认有效期已更新为 ' + label + '，所有新生成的普通短链立即生效。';
       } else if (context === 'limits') {
@@ -4873,6 +4905,13 @@ var qrcode = function() {
     } finally {
       if (state.adminCredential) setAdminRulesBusy(false);
     }
+  }
+
+  async function onWhitelistPermanentChange() {
+    if (state.adminRulesBusy || !state.adminCredential) return;
+    const desired = el.whitelistPermanentToggle.checked;
+    const saved = await persistAdminRules(state.adminRules.whitelist.slice(), state.adminRules.blacklist.slice(), undefined, 'whitelist-permanent', undefined, desired);
+    if (!saved) el.whitelistPermanentToggle.checked = state.whitelistPermanentEnabled;
   }
 
   async function onPublicTtlSubmit(event) {
@@ -5036,6 +5075,7 @@ var qrcode = function() {
       input.addEventListener('input', function () { showAdminLimitError(''); });
     });
     el.publicCreateEnabledToggle.addEventListener('change', function () { showAdminLimitError(''); });
+    el.whitelistPermanentToggle.addEventListener('change', onWhitelistPermanentChange);
     el.permanentSearchInput.addEventListener('input', renderPermanentLinks);
     el.permanentClearBtn.addEventListener('click', onPermanentClearClick);
     el.whitelistForm.addEventListener('submit', function (event) {

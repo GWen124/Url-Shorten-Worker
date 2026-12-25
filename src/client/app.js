@@ -92,6 +92,9 @@
     permanentList: $('permanentList'),
     permanentEmpty: $('permanentEmpty'),
     adminPermanentError: $('adminPermanentError'),
+    whitelistPermanentToggle: $('whitelistPermanentToggle'),
+    whitelistModeBadge: $('whitelistModeBadge'),
+    whitelistDescription: $('whitelistDescription'),
     whitelistForm: $('whitelistForm'),
     whitelistInput: $('whitelistInput'),
     whitelistAddBtn: $('whitelistAddBtn'),
@@ -122,6 +125,7 @@
     adminRulesLoading: false,
     adminCreating: false,
     adminLimits: { enabled: true, daily: 300, ipHour: 10, ipDay: 30, maxUrl: 1024 },
+    whitelistPermanentEnabled: true,
     permanentLinks: [],
     adminPermanentBusy: false,
     adminPermanentLoading: false,
@@ -951,6 +955,12 @@
   }
 
   function applyAdminLimits(data) {
+    if (typeof data.whitelistPermanentEnabled === 'boolean') state.whitelistPermanentEnabled = data.whitelistPermanentEnabled;
+    el.whitelistPermanentToggle.checked = state.whitelistPermanentEnabled;
+    safeText(el.whitelistModeBadge, state.whitelistPermanentEnabled ? '永久有效' : '仅管理员永久');
+    safeText(el.whitelistDescription, state.whitelistPermanentEnabled
+      ? '命中的域名及其子域名生成的短链永久有效；移除域名会立即删除该域名下已有的全部短链记录。'
+      : '命中的域名仍允许公众创建，但公众短链按公众默认有效期过期；仅管理员后台创建的白名单短链保持永久。移除域名仍会清除全部旧记录。');
     if (typeof data.publicCreateEnabled === 'boolean') state.adminLimits.enabled = data.publicCreateEnabled;
     if (Number.isFinite(data.publicDailyLimit)) state.adminLimits.daily = data.publicDailyLimit;
     if (Number.isFinite(data.publicIpHourLimit)) state.adminLimits.ipHour = data.publicIpHourLimit;
@@ -1217,6 +1227,7 @@
     el.publicTtlSelect.disabled = busy;
     el.publicTtlSaveBtn.disabled = busy;
     el.publicCreateEnabledToggle.disabled = busy;
+    el.whitelistPermanentToggle.disabled = busy;
     el.publicDailyLimit.disabled = busy;
     el.publicMaxUrlLength.disabled = busy;
     el.publicIpHourLimit.disabled = busy;
@@ -1420,12 +1431,13 @@
     if (notify) showToast('已退出管理员登录。');
   }
 
-  async function persistAdminRules(nextWhitelist, nextBlacklist, nextPublicTtlSeconds, context, nextLimits) {
+  async function persistAdminRules(nextWhitelist, nextBlacklist, nextPublicTtlSeconds, context, nextLimits, nextWhitelistPermanent) {
     if (state.adminRulesBusy || !state.adminCredential) return false;
     setAdminRulesBusy(true);
     try {
       const ttlSeconds = nextPublicTtlSeconds === undefined ? Number(state.publicDefaultExpiry) : nextPublicTtlSeconds;
       const limits = nextLimits || state.adminLimits;
+      const whitelistPermanent = nextWhitelistPermanent === undefined ? state.whitelistPermanentEnabled : nextWhitelistPermanent;
       const data = await adminFetch('/api/admin/settings', {
         method: 'POST',
         body: JSON.stringify({
@@ -1433,6 +1445,7 @@
           blacklist: nextBlacklist,
           publicTtlSeconds: ttlSeconds,
           publicCreateEnabled: limits.enabled,
+          whitelistPermanentEnabled: whitelistPermanent,
           publicDailyLimit: limits.daily,
           publicIpHourLimit: limits.ipHour,
           publicIpDayLimit: limits.ipDay,
@@ -1448,7 +1461,16 @@
       }
       applyAdminLimits(data);
       let message = '管理员设置已保存。';
-      if (context === 'ttl') {
+      if (context === 'whitelist-permanent') {
+        if (data.whitelistPermanentEnabled === false) {
+          const purged = Number.isFinite(data.removedWhitelistPermanentRecords) ? data.removedWhitelistPermanentRecords : 0;
+          message = purged > 0
+            ? '已关闭白名单公众永久，并立即清理 ' + purged + ' 条旧公众永久短链；之后公众短链按默认有效期过期。'
+            : '已关闭白名单公众永久；之后白名单的公众短链按默认有效期过期，管理员创建的仍为永久。';
+        } else {
+          message = '已开启白名单公众永久；之后命中白名单的公众短链也会永久有效。';
+        }
+      } else if (context === 'ttl') {
         const label = Number.isFinite(data.publicTtlMs) && data.publicTtlMs > 0 ? formatDurationShort(data.publicTtlMs) : '永久有效';
         message = '公众短链默认有效期已更新为 ' + label + '，所有新生成的普通短链立即生效。';
       } else if (context === 'limits') {
@@ -1482,6 +1504,13 @@
     } finally {
       if (state.adminCredential) setAdminRulesBusy(false);
     }
+  }
+
+  async function onWhitelistPermanentChange() {
+    if (state.adminRulesBusy || !state.adminCredential) return;
+    const desired = el.whitelistPermanentToggle.checked;
+    const saved = await persistAdminRules(state.adminRules.whitelist.slice(), state.adminRules.blacklist.slice(), undefined, 'whitelist-permanent', undefined, desired);
+    if (!saved) el.whitelistPermanentToggle.checked = state.whitelistPermanentEnabled;
   }
 
   async function onPublicTtlSubmit(event) {
@@ -1645,6 +1674,7 @@
       input.addEventListener('input', function () { showAdminLimitError(''); });
     });
     el.publicCreateEnabledToggle.addEventListener('change', function () { showAdminLimitError(''); });
+    el.whitelistPermanentToggle.addEventListener('change', onWhitelistPermanentChange);
     el.permanentSearchInput.addEventListener('input', renderPermanentLinks);
     el.permanentClearBtn.addEventListener('click', onPermanentClearClick);
     el.whitelistForm.addEventListener('submit', function (event) {

@@ -116,6 +116,10 @@ describe('pages and metadata', () => {
     assert.match(html, /id="publicIpDayLimit"/);
     assert.match(html, /id="publicMaxUrlLength"/);
     assert.match(html, /id="adminLimitSaveBtn"/);
+    assert.match(html, /白名单公众短链永久有效/);
+    assert.match(html, /id="whitelistPermanentToggle"[^>]*checked/);
+    assert.match(html, /id="whitelistModeBadge"/);
+    assert.match(html, /关闭后，白名单仍允许公众创建/);
     assert.match(html, /永久链接/);
     assert.match(html, /id="permanentList"/);
     assert.match(html, /id="permanentClearBtn"[^>]*disabled/);
@@ -158,7 +162,7 @@ describe('pages and metadata', () => {
     assert.equal(response.headers.get('Cache-Control'), 'no-store');
     const info = await readJson(response);
     assert.equal(info.ok, true);
-    assert.equal(info.version, '2.6.0');
+    assert.equal(info.version, '2.7.0');
     assert.equal(info.demoMode, true);
     assert.equal(info.defaultTtlMs, 259200000);
     assert.equal(info.defaultLen, 6);
@@ -1109,6 +1113,102 @@ describe('public creation limits and permanent link manager', () => {
     assert.equal((await readJson(response)).code, 'INVALID_ACTION');
     response = await postJson(env, { action: 'clear', confirm: true }, {}, '/api/admin/permanent');
     assert.equal(response.status, 401);
+  });
+});
+
+describe('whitelist permanence switch', () => {
+  const adminHeaders = { Authorization: `Bearer ${ADMIN_PASSWORD}` };
+  const defaults = {
+    whitelist: [],
+    blacklist: [],
+    publicTtlSeconds: 259200,
+    publicCreateEnabled: true,
+    publicDailyLimit: 0,
+    publicIpHourLimit: 0,
+    publicIpDayLimit: 0,
+    publicMaxUrlLength: 1024,
+  };
+  const configure = (env, overrides = {}) => postJson(env, { ...defaults, ...overrides }, adminHeaders, '/api/admin/settings');
+  const guestWithIp = (env, url, ip, headers = {}) => postJson(env, { url }, { 'CF-Connecting-IP': ip, ...headers });
+  const permanentList = async (env) => readJson(await call(env, '/api/admin/permanent', { headers: adminHeaders }));
+
+  test('whitelist permanence switch keeps only admin-created whitelist links permanent when off', async () => {
+    const env = makeEnv({ SHORTEN_TIMEOUT: '1000 * 60 * 60 * 24 * 3' });
+    let response = await configure(env, { whitelist: ['loyal.test'], publicTtlSeconds: 3600, whitelistPermanentEnabled: true });
+    let saved = await readJson(response);
+    assert.equal(response.status, 200);
+    assert.equal(saved.whitelistPermanentEnabled, true);
+
+    response = await guestWithIp(env, 'https://loyal.test/public-old', '203.0.113.40');
+    const guestOld = await readJson(response);
+    assert.equal(guestOld.expiresAt, null);
+    assert.equal(JSON.parse(await env.LINKS.get(guestOld.alias)).permanentReason, 'whitelist');
+    response = await postJson(env, { url: 'https://loyal.test/admin-old', key: 'white-admin-old', password: ADMIN_PASSWORD });
+    const adminOld = await readJson(response);
+    assert.equal(adminOld.expiresAt, null);
+    assert.equal(JSON.parse(await env.LINKS.get('white-admin-old')).permanentReason, 'whitelist');
+    let listing = await permanentList(env);
+    assert.equal(listing.items.find((item) => item.alias === guestOld.alias).source, 'whitelist');
+    assert.equal(listing.items.find((item) => item.alias === 'white-admin-old').source, 'admin');
+
+    // 关闭开关：立即清理公众白名单永久记录，管理员创建的白名单永久链接保留。
+    response = await configure(env, { whitelist: ['loyal.test'], publicTtlSeconds: 3600, whitelistPermanentEnabled: false });
+    saved = await readJson(response);
+    assert.equal(response.status, 200);
+    assert.equal(saved.whitelistPermanentEnabled, false);
+    assert.equal(saved.removedWhitelistPermanentRecords, 1);
+    assert.equal(saved.deletedRecords, 1);
+    assert.equal(env.LINKS.store.has(guestOld.alias), false);
+    assert.equal(await env.LINKS.get('__020_permanent_v1__:' + guestOld.alias), null);
+    assert.equal(env.LINKS.store.has('white-admin-old'), true);
+    assert.equal((await call(env, '/' + guestOld.alias)).status, 404);
+    assert.equal((await call(env, '/white-admin-old')).status, 302);
+    listing = await permanentList(env);
+    assert.deepEqual(listing.items.map((item) => item.alias), ['white-admin-old']);
+    assert.equal((await readJson(await call(env, '/api/admin/settings', { headers: adminHeaders }))).whitelistPermanentEnabled, false);
+
+    // 关闭后公众仍然可以创建白名单目标，但按公众默认有效期过期，不再登记为永久。
+    response = await guestWithIp(env, 'https://loyal.test/public-new', '203.0.113.41');
+    const guestNew = await readJson(response);
+    assert.equal(response.status, 200);
+    assert.equal(guestNew.expiresAt - guestNew.createdAt, 3600000);
+    const guestStored = JSON.parse(await env.LINKS.get(guestNew.alias));
+    assert.equal(guestStored.permanentReason, undefined);
+    assert.equal(guestStored.owner, 'guest');
+    assert.equal(lastLinkPut(env).options.expirationTtl, 3600);
+    assert.equal(await env.LINKS.get('__020_permanent_v1__:' + guestNew.alias), null);
+
+    // 管理员创建白名单目标仍是永久，即使显式传了较短 expiresIn。
+    response = await postJson(env, { url: 'https://loyal.test/admin-new', key: 'white-admin-new', password: ADMIN_PASSWORD, expiresIn: 3600 });
+    const adminNew = await readJson(response);
+    assert.equal(response.status, 200);
+    assert.equal(adminNew.expiresAt, null);
+    assert.equal(JSON.parse(await env.LINKS.get('white-admin-new')).permanentReason, 'whitelist');
+    listing = await permanentList(env);
+    assert.deepEqual(listing.items.map((item) => item.alias).sort(), ['white-admin-new', 'white-admin-old']);
+    assert.ok(listing.items.every((item) => item.source === 'admin'));
+
+    // 模拟 KV 列表尚未传播：残留的公众白名单永久记录在跳转时立即被吊销并清理标记。
+    const stale = { v: 2, url: 'https://loyal.test/stale', hostname: 'loyal.test', createdAt: Date.now(), owner: 'guest', expiresAt: null, permanentReason: 'whitelist' };
+    env.LINKS.seed('stale-white-guest', JSON.stringify(stale));
+    env.LINKS.seed('__020_permanent_v1__:stale-white-guest', JSON.stringify({ v: 1, alias: 'stale-white-guest' }));
+    response = await call(env, '/stale-white-guest');
+    assert.equal(response.status, 404);
+    assert.equal(env.LINKS.store.has('stale-white-guest'), false);
+    assert.equal(await env.LINKS.get('__020_permanent_v1__:stale-white-guest'), null);
+
+    // 再开启只影响之后创建的公众白名单链接；关闭期间已创建的临时链接不追溯变为永久。
+    response = await configure(env, { whitelist: ['loyal.test'], publicTtlSeconds: 3600, whitelistPermanentEnabled: true });
+    saved = await readJson(response);
+    assert.equal(saved.whitelistPermanentEnabled, true);
+    assert.equal(saved.removedWhitelistPermanentRecords, 0);
+    assert.equal((await call(env, '/' + guestNew.alias)).status, 302);
+    response = await guestWithIp(env, 'https://loyal.test/public-again', '203.0.113.42');
+    assert.equal((await readJson(response)).expiresAt, null);
+    response = await configure(env, { whitelistPermanentEnabled: 'maybe' });
+    assert.equal(response.status, 400);
+    assert.equal((await readJson(response)).code, 'INVALID_SETTING');
+    assert.equal((await readJson(await call(env, '/api/admin/settings', { headers: adminHeaders }))).whitelistPermanentEnabled, true);
   });
 });
 

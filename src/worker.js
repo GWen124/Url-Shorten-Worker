@@ -1,5 +1,5 @@
 // Worker source for 020 短链. `npm run build` bundles this file and the UI into the root index.js.
-const VERSION = '2.6.0';
+const VERSION = '2.7.0';
 const UI_HTML = /*__UI_HTML__*/ '';
 
 const DEFAULT_TIMEOUT = 1000 * 60 * 60 * 24 * 3;
@@ -91,6 +91,7 @@ function seedPublicSettings(config) {
     publicTtlSeconds: config.shortenTimeout > 0 ? Math.floor(config.shortenTimeout / 1000) : 0,
     publicTtlMs: config.shortenTimeout,
     publicCreateEnabled: true,
+    whitelistPermanentEnabled: true,
     publicDailyLimit: DEFAULT_PUBLIC_DAILY_LIMIT,
     publicIpHourLimit: DEFAULT_PUBLIC_IP_HOUR_LIMIT,
     publicIpDayLimit: DEFAULT_PUBLIC_IP_DAY_LIMIT,
@@ -117,6 +118,7 @@ function parseRuleSettings(raw, config) {
           publicTtlSeconds,
           publicTtlMs: hasStoredTtl ? publicTtlSeconds * 1000 : seed.publicTtlMs,
           publicCreateEnabled: typeof parsed.publicCreateEnabled === 'boolean' ? parsed.publicCreateEnabled : seed.publicCreateEnabled,
+          whitelistPermanentEnabled: typeof parsed.whitelistPermanentEnabled === 'boolean' ? parsed.whitelistPermanentEnabled : true,
           publicDailyLimit: normalizeStoredLimit(parsed.publicDailyLimit, seed.publicDailyLimit, 0, MAX_PUBLIC_DAILY_LIMIT),
           publicIpHourLimit: normalizeStoredLimit(parsed.publicIpHourLimit, seed.publicIpHourLimit, 0, MAX_PUBLIC_IP_LIMIT),
           publicIpDayLimit: normalizeStoredLimit(parsed.publicIpDayLimit, seed.publicIpDayLimit, 0, MAX_PUBLIC_IP_LIMIT),
@@ -144,6 +146,7 @@ async function saveRuleSettings(kv, settings) {
     blacklist: settings.blacklist,
     publicTtlSeconds: settings.publicTtlSeconds,
     publicCreateEnabled: settings.publicCreateEnabled,
+    whitelistPermanentEnabled: settings.whitelistPermanentEnabled,
     publicDailyLimit: settings.publicDailyLimit,
     publicIpHourLimit: settings.publicIpHourLimit,
     publicIpDayLimit: settings.publicIpDayLimit,
@@ -217,6 +220,30 @@ async function collectRecordsForDomains(kv, domains) {
     }
     const record = parseStoredRecord(raw);
     if (record && isHostInList(record.hostname, domains)) matched.push(name);
+  }
+  return matched;
+}
+
+/** 找出依赖白名单规则而永久、且由公众创建的记录；用于关闭开关时立即清理。 */
+async function collectGuestWhitelistPermanentRecords(kv) {
+  let keys;
+  try {
+    keys = await listAllKvKeys(kv);
+  } catch (error) {
+    console.error('KV list failed during whitelist permanence cleanup:', error && error.message ? error.message : error);
+    throw new HttpError(503, 'CLEANUP_FAILED', '无法枚举旧短链记录，设置未修改，请稍后重试。');
+  }
+  const matched = [];
+  for (const name of keys) {
+    if (name.startsWith('__020_')) continue;
+    let raw;
+    try {
+      raw = await kv.get(name);
+    } catch {
+      throw new HttpError(503, 'CLEANUP_FAILED', '读取旧短链记录失败，设置未修改，请稍后重试。');
+    }
+    const record = parseStoredRecord(raw);
+    if (record && record.permanentReason === 'whitelist' && record.owner !== 'admin') matched.push(name);
   }
   return matched;
 }
@@ -551,8 +578,14 @@ function isExpired(record, config, now) {
 /** 名单变更后的即时兜底：黑名单目标立即失效；白名单移除后旧的永久记录也将失效。 */
 function isRevokedRecord(record, config) {
   if (checkBlocked(record.hostname, config)) return true;
+  if (record.permanentReason === 'whitelist') {
+    const stillWhitelisted = checkWhite(record.hostname, config);
+    if (!stillWhitelisted) return true;
+    // 开关关闭后，普通访客的白名单永久记录立即失效；管理员创建的仍保持永久。
+    if (record.owner !== 'admin' && config.whitelistPermanentEnabled === false) return true;
+    return false;
+  }
   if (record.legacy || checkWhite(record.hostname, config)) return false;
-  if (record.permanentReason === 'whitelist') return true;
   return record.expiresAt === null && record.owner === 'guest' && config.shortenTimeout > 0;
 }
 
@@ -652,7 +685,7 @@ function permanentMarkerKey(alias) {
 }
 
 function permanentSource(record) {
-  if (record.permanentReason === 'whitelist') return 'whitelist';
+  if (record.permanentReason === 'whitelist' && record.owner !== 'admin') return 'whitelist';
   if (record.legacy) return 'legacy';
   if (record.owner === 'admin') return 'admin';
   return 'config';
@@ -703,7 +736,7 @@ async function handleAdminListPermanent(request, env, config) {
     throw new HttpError(503, 'INDEX_FAILED', '永久链接索引暂不可用，请稍后重试。');
   }
   const rules = await loadRuleSettings(kv, config);
-  const effectiveConfig = { ...config, whiteList: rules.whitelist, blockedHosts: rules.blacklist, shortenTimeout: rules.publicTtlMs };
+  const effectiveConfig = { ...config, whiteList: rules.whitelist, blockedHosts: rules.blacklist, shortenTimeout: rules.publicTtlMs, whitelistPermanentEnabled: rules.whitelistPermanentEnabled };
   const markerNames = await listAllKvKeys(kv, PERMANENT_MARKER_PREFIX);
   const items = [];
   for (const marker of markerNames) {
@@ -809,7 +842,7 @@ async function handleShorten(request, env, config) {
 
   const kv = getKv(env);
   const rules = await loadRuleSettings(kv, config);
-  const effectiveConfig = { ...config, whiteList: rules.whitelist, blockedHosts: rules.blacklist, shortenTimeout: rules.publicTtlMs };
+  const effectiveConfig = { ...config, whiteList: rules.whitelist, blockedHosts: rules.blacklist, shortenTimeout: rules.publicTtlMs, whitelistPermanentEnabled: rules.whitelistPermanentEnabled };
   const admin = auth.valid;
   if (!admin && !rules.publicCreateEnabled) {
     throw new HttpError(403, 'PUBLIC_CREATE_DISABLED', '公众创建暂已关闭，请稍后再试。');
@@ -844,7 +877,8 @@ async function handleShorten(request, env, config) {
   // 白名单目标永久有效；黑名单已在 validateTargetUrl 阶段拒绝。
   // 其他目标：公众随机短链使用默认有效期，管理员凭密码可覆盖随机短链或自定义后缀的有效期。
   const adminExpiryOverride = admin && (hasAlias || hasExpiryInput);
-  if (whitelisted) {
+  const whitelistPermanent = whitelisted && (rules.whitelistPermanentEnabled || admin);
+  if (whitelistPermanent) {
     expiresAt = null;
   } else if (adminExpiryOverride) {
     if (expiresIn > 0) expiresAt = now + expiresIn * 1000;
@@ -859,7 +893,7 @@ async function handleShorten(request, env, config) {
     owner: admin ? 'admin' : 'guest',
     expiresAt,
   };
-  if (whitelisted) record.permanentReason = 'whitelist';
+  if (whitelistPermanent) record.permanentReason = 'whitelist';
   const options = {};
   if (expiresAt !== null && config.removeCompletely) {
     options.expirationTtl = Math.max(60, Math.ceil((expiresAt - now) / 1000));
@@ -926,6 +960,7 @@ async function handleAdminGetSettings(request, env, config) {
     publicTtlSeconds: rules.publicTtlSeconds,
     publicTtlMs: rules.publicTtlMs,
     publicCreateEnabled: rules.publicCreateEnabled,
+    whitelistPermanentEnabled: rules.whitelistPermanentEnabled,
     publicDailyLimit: rules.publicDailyLimit,
     publicIpHourLimit: rules.publicIpHourLimit,
     publicIpDayLimit: rules.publicIpDayLimit,
@@ -950,6 +985,7 @@ async function handleAdminSaveSettings(request, env, config) {
   const hasPublicTtl = body.publicTtlSeconds !== undefined && body.publicTtlSeconds !== null && body.publicTtlSeconds !== '';
   const publicTtlSeconds = hasPublicTtl ? parseExpiresIn(body.publicTtlSeconds) : previous.publicTtlSeconds;
   const publicCreateEnabled = body.publicCreateEnabled === undefined ? previous.publicCreateEnabled : parseAdminBoolean(body.publicCreateEnabled, '公众创建开关');
+  const whitelistPermanentEnabled = body.whitelistPermanentEnabled === undefined ? previous.whitelistPermanentEnabled : parseAdminBoolean(body.whitelistPermanentEnabled, '白名单永久开关');
   const publicDailyLimit = body.publicDailyLimit === undefined ? previous.publicDailyLimit : parseAdminInteger(body.publicDailyLimit, '全站每日上限', 0, MAX_PUBLIC_DAILY_LIMIT);
   const publicIpHourLimit = body.publicIpHourLimit === undefined ? previous.publicIpHourLimit : parseAdminInteger(body.publicIpHourLimit, '每 IP 每小时上限', 0, MAX_PUBLIC_IP_LIMIT);
   const publicIpDayLimit = body.publicIpDayLimit === undefined ? previous.publicIpDayLimit : parseAdminInteger(body.publicIpDayLimit, '每 IP 每日上限', 0, MAX_PUBLIC_IP_LIMIT);
@@ -967,12 +1003,20 @@ async function handleAdminSaveSettings(request, env, config) {
       throw new HttpError(503, 'CLEANUP_FAILED', '无法读取旧短链记录，域名规则未修改，请稍后重试。');
     }
   }
+  const revokeGuestWhitelist = previous.whitelistPermanentEnabled !== false && whitelistPermanentEnabled === false;
+  let removedWhitelistPermanentRecords = 0;
+  if (revokeGuestWhitelist) {
+    const guestWhitelistKeys = await collectGuestWhitelistPermanentRecords(kv);
+    removedWhitelistPermanentRecords = guestWhitelistKeys.length;
+    for (const name of guestWhitelistKeys) if (!purgeKeys.includes(name)) purgeKeys.push(name);
+  }
   try {
     await saveRuleSettings(kv, {
       whitelist,
       blacklist,
       publicTtlSeconds,
       publicCreateEnabled,
+      whitelistPermanentEnabled,
       publicDailyLimit,
       publicIpHourLimit,
       publicIpDayLimit,
@@ -1005,6 +1049,7 @@ async function handleAdminSaveSettings(request, env, config) {
     publicTtlSeconds,
     publicTtlMs: publicTtlSeconds * 1000,
     publicCreateEnabled,
+    whitelistPermanentEnabled,
     publicDailyLimit,
     publicIpHourLimit,
     publicIpDayLimit,
@@ -1013,6 +1058,7 @@ async function handleAdminSaveSettings(request, env, config) {
     publicDailyUsed,
     removedWhitelist,
     addedBlacklist,
+    removedWhitelistPermanentRecords,
     deletedRecords,
     cleanupPending: purgeKeys.length - deletedRecords,
   }, 200, config);
@@ -1158,7 +1204,7 @@ async function handleRequest(request, env) {
       if (key && !key.includes('/') && key.length <= 128) {
         const kv = getKv(env);
         const rules = await loadRuleSettings(kv, config);
-        const effectiveConfig = { ...config, whiteList: rules.whitelist, blockedHosts: rules.blacklist, shortenTimeout: rules.publicTtlMs };
+        const effectiveConfig = { ...config, whiteList: rules.whitelist, blockedHosts: rules.blacklist, shortenTimeout: rules.publicTtlMs, whitelistPermanentEnabled: rules.whitelistPermanentEnabled };
         const record = await loadTarget(kv, key, effectiveConfig);
         if (record) {
           return new Response(null, {

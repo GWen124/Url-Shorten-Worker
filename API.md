@@ -35,7 +35,7 @@ Content-Type: application/json
 | --- | --- | --- | --- |
 | `url` | string | 是 | 目标网址，必须以 `http://` 或 `https://` 开头。会去除首尾空白并用 `URL` 规范化；不能包含用户名/密码，不能指向当前短链站点自身。长度上限由 `MAX_URL_LENGTH` 控制，默认 4096 |
 | `key` | string | 否 | 自定义后缀，仅管理员可用。会去除空白并转小写，需为 2–32 位小写字母、数字、`-` 或 `_`，且以字母或数字开头。`alias` 可作为同义词；留空则随机生成 |
-| `expiresIn` | number \| string | 否 | 仅管理员可用。有效期秒数，非零时至少 60 秒、最多 10 年（315360000 秒）。指定 `key` 时：省略或 `0` 表示自定义后缀永久有效；传非零秒数则按该值过期。未指定 `key` 时：省略表示继续使用普通短链默认有效期（云端 `publicTtlSeconds`，初始种子为 `SHORTEN_TIMEOUT`，默认 3 天）；传非零秒数可作为程序化接口的单条覆盖；显式传 `0` 表示改为永久。网页端只在管理后台提供全局默认值和自定义后缀设置。目标命中白名单时始终永久有效；目标命中黑名单时直接返回 400。访客传非零值仍返回 403 |
+| `expiresIn` | number \| string | 否 | 仅管理员可用。有效期秒数，非零时至少 60 秒、最多 10 年（315360000 秒）。指定 `key` 时：省略或 `0` 表示自定义后缀永久有效；传非零秒数则按该值过期。未指定 `key` 时：省略表示继续使用普通短链默认有效期（云端 `publicTtlSeconds`，初始种子为 `SHORTEN_TIMEOUT`，默认 3 天）；传非零秒数可作为程序化接口的单条覆盖；显式传 `0` 表示改为永久。网页端只在管理后台提供全局默认值和自定义后缀设置。目标命中白名单时：后台「白名单公众短链永久有效」开启或请求持有效管理员凭证则永久有效；开关关闭且为访客请求时按普通默认有效期。目标命中黑名单时直接返回 400。访客传非零值仍返回 403 |
 | `overwrite` | boolean | 否 | 仅管理员且指定 `key` 时生效。默认 `false`：后缀已存在且未过期时返回 409；设为 `true` 才覆盖原记录 |
 | `password` | string | 否 | 管理密码。也可以用 `Authorization: Bearer <password>` 请求头，二者同时存在时以请求头为准 |
 | `hash` | string | 否 | **已废弃**。旧版的 `md5(url + password)` 凭证不再被接受 |
@@ -74,7 +74,7 @@ HTTP `200 OK`：
 
 `expiresAt` 规则：
 
-- **白名单优先**：目标主机命中白名单（精确匹配或其任意子域名）时 `expiresAt: null`，永久有效；即使请求携带了管理员 `expiresIn` 也按白名单永久保存。
+- **白名单与永久开关**：目标主机命中白名单（精确匹配或其任意子域名）时，`whitelistPermanentEnabled` 开启（默认）则无论访客或管理员都 `expiresAt: null` 永久有效；开关关闭后，仅管理员凭证创建的白名单短链永久，访客创建的白名单短链按当前公众默认有效期保存（若公众默认值为 `0`，仍按该独立设置永久）。白名单始终保留创建资格，不受 `DEMO_MODE=false` 限制。
 - **黑名单拒绝**：目标主机命中黑名单（精确匹配或其任意子域名）时返回 400 `BLOCKED_HOST`，不会创建记录。
 - **黑名单优先于旧记录**：加入黑名单后，指向该域名及子域名的已有短链立即失效并清除；从白名单移除后，旧的永久记录也不再有效。
 - **普通默认**：非白名单目标，未传 `expiresIn` 时使用 `createdAt + 当前公众默认有效期`。该值来自云端设置的 `publicTtlSeconds`（初始种子 `SHORTEN_TIMEOUT`，默认 3 天）；为 `0` 时 `expiresAt: null`。管理员修改并保存后，所有访客新建的普通短链立即生效。
@@ -222,6 +222,7 @@ Authorization: Bearer <password>
   "publicTtlSeconds": 604800,
   "publicTtlMs": 604800000,
   "publicCreateEnabled": true,
+  "whitelistPermanentEnabled": true,
   "publicDailyLimit": 300,
   "publicIpHourLimit": 10,
   "publicIpDayLimit": 30,
@@ -246,6 +247,7 @@ Content-Type: application/json
   "blacklist": ["spam.example"],
   "publicTtlSeconds": 604800,
   "publicCreateEnabled": true,
+  "whitelistPermanentEnabled": true,
   "publicDailyLimit": 300,
   "publicIpHourLimit": 10,
   "publicIpDayLimit": 30,
@@ -261,6 +263,7 @@ Content-Type: application/json
   "publicTtlSeconds": 604800,
   "publicTtlMs": 604800000,
   "publicCreateEnabled": true,
+  "whitelistPermanentEnabled": true,
   "publicDailyLimit": 300,
   "publicIpHourLimit": 10,
   "publicIpDayLimit": 30,
@@ -277,14 +280,15 @@ Content-Type: application/json
 规则与校验：
 
 - `publicCreateEnabled`：是否允许未持管理员凭证的公众创建短链。`false` 时公众请求返回 403 `PUBLIC_CREATE_DISABLED`；管理员通过后台或有效凭证发起的高级创建不受影响。
+- `whitelistPermanentEnabled`：白名单公众永久开关，默认 `true`。关闭时立即删除已有 `permanentReason=whitelist` 且非管理员创建的永久记录并清理索引，响应字段 `removedWhitelistPermanentRecords` 给出数量；管理员创建的白名单永久记录保留。关闭后公众白名单短链按默认有效期过期，跳转逻辑也会拒绝 KV 列表尚未传播的旧公众永久记录。再次开启只影响之后的新链接，不追溯转换。
 - `publicDailyLimit`（0–1000000）、`publicIpHourLimit` / `publicIpDayLimit`（0–10000）：填 `0` 表示对应额度不限。只统计公众成功创建（包括命中白名单的公众创建）；管理员创建、校验失败、黑名单拒绝和限流拒绝均不计数。全站每日额度按北京时间（UTC+8）自然日重置。
 - `publicMaxUrlLength`：公众通道最长 URL 字符数，范围 256–`MAX_URL_LENGTH`；管理员创建仍使用站点 `MAX_URL_LENGTH`。
 - 新字段在 POST 中省略时沿用上一次保存的值；类型或范围非法分别返回 400 `INVALID_SETTING` / `INVALID_LIMIT`，且不修改任何设置。
 - 公众限流为 KV 软限额：采用带 TTL 的哈希 IP 与每日计数器，不保存原始 IP，极端并发下可能小幅超出。计时键过期后自动清理。
-- `publicTtlSeconds` 是全体公众短链的默认有效期秒数：`0` 表示永久；非零时至少 60 秒、最多 10 年，非法值返回 400 `INVALID_EXPIRY` 且不会修改已保存设置。省略该字段时沿用上一次保存的值；首次保存前来自 `SHORTEN_TIMEOUT` 种子。它只影响之后新建的普通短链，已有记录不变；白名单永久与黑名单禁止始终优先。
+- `publicTtlSeconds` 是全体公众短链的默认有效期秒数：`0` 表示永久；非零时至少 60 秒、最多 10 年，非法值返回 400 `INVALID_EXPIRY` 且不会修改已保存设置。省略该字段时沿用上一次保存的值；首次保存前来自 `SHORTEN_TIMEOUT` 种子。它只影响之后新建的普通短链，已有记录不变；黑名单禁止始终优先，命中白名单时按 `whitelistPermanentEnabled` 与创建者身份判断是否永久。
 - 域名会转为小写并规范化；可以提交 `example.com`、`*.example.com` 或带协议的完整 URL，最终只保存主机名。匹配规则包含域名本身及任意深度的子域名。
 - 单个名单最多 200 个域名；同一域名不能同时在两个名单中，返回 400 `DOMAIN_RULE_CONFLICT`。
-- **白名单**：命中目标的短链永久有效，且不受 `DEMO_MODE=false` 限制。
+- **白名单**：命中目标始终不受 `DEMO_MODE=false` 限制。`whitelistPermanentEnabled=true`（默认）时访客与管理员创建都永久；关闭后仅管理员创建的白名单短链永久，访客白名单短链走公众默认有效期。
 - **黑名单**：命中目标不能创建短链，已有短链在跳转时立即判定失效并删除。
 - **移除白名单**：Worker 在保存新名单前枚举全部短链，删除目标主机命中任一被移除域名（含子域名）的全部记录，包括访客与管理员创建的永久短链；响应中的 `removedWhitelist` 和 `deletedRecords` 给出详情。之后重新生成的该域名短链按普通规则处理。
 - **新增黑名单**：`addedBlacklist` 列出本次新增项；指向这些域名及子域名的既有短链同样被清除并计入 `deletedRecords`。
@@ -319,7 +323,7 @@ Authorization: Bearer <password>
 ```
 
 - 列表只返回当前仍存在且 `expiresAt === null` 的有效永久记录；过期标记会自愈清理。
-- `source` 可为 `admin`（管理员创建）、`whitelist`（白名单永久）、`config`（公众默认期限设为永久）或 `legacy`（旧格式记录）。
+- `source` 可为 `admin`（管理员创建，包括管理员创建的白名单永久链接）、`whitelist`（开启白名单公众永久时由访客创建的永久记录）、`config`（公众默认期限设为永久）或 `legacy`（旧格式记录）。
 
 手动删除一条永久短链：
 
@@ -357,7 +361,7 @@ GET /api/info
 {
   "ok": true,
   "name": "020 短链",
-  "version": "2.6.0",
+  "version": "2.7.0",
   "demoMode": true,
   "notice": "注意：为防止示例服务被人滥用，故所有由 demo 网站生成的链接随时可能失效，如需长期使用请自行搭建。",
   "defaultTtlMs": 259200000,
@@ -381,7 +385,7 @@ GET /api/health
 {
   "ok": true,
   "status": 200,
-  "version": "2.6.0",
+  "version": "2.7.0",
   "time": "2026-12-24T11:00:00.000Z"
 }
 ```
@@ -421,8 +425,8 @@ GET /:key
 ```
 
 - `owner` 为 `admin` 或 `guest`，仅用于说明来源。
-- 白名单目标生成的永久记录带有 `"permanentReason":"whitelist"`；白名单移除后，即使旧 KV 列出的结果尚未传播到当前边缘，跳转也会立即将其判为失效并尝试删除。
-- 后台设置另存于内部键 `__020_settings_v1__`：`{ "v": 1, "whitelist": [...], "blacklist": [...], "publicTtlSeconds": 604800, "publicCreateEnabled": true, "publicDailyLimit": 300, "publicIpHourLimit": 10, "publicIpDayLimit": 30, "publicMaxUrlLength": 1024, "updatedAt": 毫秒时间戳 }`，不会设置过期 TTL。旧版已保存的 v1 设置缺少新字段时自动采用上述默认限制。`/api/info.defaultTtlMs` 返回当前生效的公众默认值（存储的秒数 × 1000）。
+- 开启白名单公众永久或由管理员创建白名单短链时，永久记录带有 `"permanentReason":"whitelist"`；白名单移除后，即使旧 KV 列出的结果尚未传播到当前边缘，跳转也会立即将其判为失效并尝试删除。关闭该开关时，访客的白名单永久记录同样立即吊销，管理员的记录继续有效；关闭后访客新建的白名单短链是普通带 `expiresAt` 的记录，不再带 `permanentReason`。
+- 后台设置另存于内部键 `__020_settings_v1__`：`{ "v": 1, "whitelist": [...], "blacklist": [...], "publicTtlSeconds": 604800, "publicCreateEnabled": true, "whitelistPermanentEnabled": true, "publicDailyLimit": 300, "publicIpHourLimit": 10, "publicIpDayLimit": 30, "publicMaxUrlLength": 1024, "updatedAt": 毫秒时间戳 }`，不会设置过期 TTL。旧版已保存的 v1 设置缺少新字段时自动采用上述默认限制。旧版已保存设置缺少 `whitelistPermanentEnabled` 时默认为 `true`。`/api/info.defaultTtlMs` 返回当前生效的公众默认值（存储的秒数 × 1000）。
 - 永久链接索引：每个永久短链对应一个内部标记 `__020_permanent_v1__:<alias>`，值为摘要元数据且不设 TTL；`__020_permanent_index_v1__` 标记首次旧记录补登记已完成。配额计数器位于 `__020_quota_v1__:` 前缀下，仅保存哈希 IP 与计数，TTL 为 2 小时（小时计数）或 2 天（每日计数）。这些内部键均不能作为短链后缀。
 - 当 `REMOVE_COMPLETELY=true`（默认）且记录有 `expiresAt` 时，写入 KV 会带 `expirationTtl = max(60, ceil((expiresAt - now) / 1000))`，让 Cloudflare 自动清理。KV 的 TTL 最小为 60 秒，所以短于 60 秒的全局超时只影响 TTL 粒度，真正是否过期始终由 `expiresAt` / 写入时生效的公众默认期限精确判断。
 - 当 `REMOVE_COMPLETELY=false` 时不设置 KV TTL，也不在访问过期记录时删除它，方便在后台查看历史写入；但访问仍返回 404，占用的 key 在自定义后缀冲突检查中视为已过期、可以被重新占用。
