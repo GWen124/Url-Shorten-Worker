@@ -111,7 +111,7 @@ describe('pages and metadata', () => {
     assert.equal(response.headers.get('Cache-Control'), 'no-store');
     const info = await readJson(response);
     assert.equal(info.ok, true);
-    assert.equal(info.version, '2.3.0');
+    assert.equal(info.version, '2.3.1');
     assert.equal(info.demoMode, true);
     assert.equal(info.defaultTtlMs, 259200000);
     assert.equal(info.defaultLen, 6);
@@ -284,7 +284,7 @@ describe('URL validation', () => {
 });
 
 describe('demo mode, expiry and whitelist', () => {
-  test('demo mode off rejects guests while allowing whitelisted domains', async () => {
+  test('demo mode off rejects guests while allowing whitelisted domains with the public default expiry', async () => {
     const env = makeEnv({ DEMO_MODE: 'false', WHITE_LIST: '["example.com"]' });
     let response = await postJson(env, { url: 'https://other.test/' });
     assert.equal(response.status, 403);
@@ -293,26 +293,26 @@ describe('demo mode, expiry and whitelist', () => {
     response = await postJson(env, { url: 'https://example.com/path' });
     assert.equal(response.status, 200);
     let body = await readJson(response);
-    assert.equal(body.expiresAt, null);
-    assert.deepEqual(env.LINKS.puts.at(-1).options, {});
+    assert.equal(body.expiresAt - body.createdAt, 259200000);
+    assert.equal(env.LINKS.puts.at(-1).options.expirationTtl, 259200);
     assert.equal(JSON.parse(env.LINKS.puts.at(-1).value).owner, 'guest');
 
     response = await postJson(env, { url: 'https://docs.example.com/path' });
     assert.equal(response.status, 200);
     body = await readJson(response);
-    assert.equal(body.expiresAt, null);
+    assert.equal(body.expiresAt - body.createdAt, 259200000);
 
     response = await postJson(env, { url: 'https://notexample.com/path' });
     assert.equal(response.status, 403);
   });
 
-  test('whitelisted subdomains bypass demo expiry in demo mode too', async () => {
-    const env = makeEnv({ WHITE_LIST: '["company.test"]' });
-    const response = await postJson(env, { url: 'https://go.company.test/page' });
+  test('whitelisted public links no longer bypass the default expiry', async () => {
+    const env = makeEnv({ WHITE_LIST: '["gw124.com"]' });
+    const response = await postJson(env, { url: 'https://icons.gw124.com/icon/Coin' });
     assert.equal(response.status, 200);
     const body = await readJson(response);
-    assert.equal(body.expiresAt, null);
-    assert.deepEqual(env.LINKS.puts.at(-1).options, {});
+    assert.equal(body.expiresAt - body.createdAt, 259200000);
+    assert.equal(env.LINKS.puts.at(-1).options.expirationTtl, 259200);
   });
 
   test('expirationTtl is clamped to KV minimum of 60 seconds but exact expiry is still enforced', async () => {

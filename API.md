@@ -71,8 +71,7 @@ HTTP `200 OK`：
 
 `expiresAt` 规则：
 
-- 公众默认：普通访客或未指定自定义后缀，且未传 `expiresIn`，目标不在白名单时：`createdAt + SHORTEN_TIMEOUT`（默认 3 天）；`SHORTEN_TIMEOUT=0` 时为 `null`。
-- 白名单例外：没有显式覆盖有效期的请求，其目标域名命中白名单时 `null`，即使公众默认有效期开启也不过期。
+- 公众默认：普通访客或未指定自定义后缀，且未传 `expiresIn`：`createdAt + SHORTEN_TIMEOUT`（默认 3 天）；`SHORTEN_TIMEOUT=0` 时为 `null`。该规则适用于所有新版短链，包括目标域名命中白名单的短链；白名单不再豁免过期。
 - 管理员自定义后缀：未传 `expiresIn` 或传 `0` 时 `null`（永久）；传非零值时为 `createdAt + expiresIn * 1000`。
 - 管理员未填自定义后缀：可传非零 `expiresIn` 覆盖本条随机短链的公众默认有效期；显式传 `0` 则改为永久。管理员省略 `expiresIn` 时仍使用公众默认有效期。
 
@@ -175,7 +174,7 @@ GET /api/info
 {
   "ok": true,
   "name": "020 短链",
-  "version": "2.3.0",
+  "version": "2.3.1",
   "demoMode": true,
   "notice": "注意：为防止示例服务被人滥用，故所有由 demo 网站生成的链接随时可能失效，如需长期使用请自行搭建。",
   "defaultTtlMs": 259200000,
@@ -195,7 +194,7 @@ GET /api/health
 {
   "ok": true,
   "status": 200,
-  "version": "2.3.0",
+  "version": "2.3.1",
   "time": "2026-12-24T11:00:00.000Z"
 }
 ```
@@ -237,7 +236,7 @@ GET /:key
 - `owner` 为 `admin` 或 `guest`，仅用于说明来源。
 - 当 `REMOVE_COMPLETELY=true`（默认）且记录有 `expiresAt` 时，写入 KV 会带 `expirationTtl = max(60, ceil((expiresAt - now) / 1000))`，让 Cloudflare 自动清理。KV 的 TTL 最小为 60 秒，所以短于 60 秒的全局超时只影响 TTL 粒度，真正是否过期始终由 `expiresAt` / `SHORTEN_TIMEOUT` 精确判断。
 - 当 `REMOVE_COMPLETELY=false` 时不设置 KV TTL，也不在访问过期记录时删除它，方便在后台查看历史写入；但访问仍返回 404，占用的 key 在自定义后缀冲突检查中视为已过期、可以被重新占用。
-- 旧数据兼容规则：`mode=0` 视为管理员永久；其他 `mode` 的旧记录按当前 `SHORTEN_TIMEOUT`、创建时间及读取时的白名单动态判断；最初的纯 URL 记录视为永久。
+- 旧数据兼容规则：`mode=0` 视为管理员永久；其他 `mode` 的旧记录按当前 `SHORTEN_TIMEOUT`、创建时间及读取时的白名单动态判断（旧版白名单记录继续永久）；最初的纯 URL 记录视为永久。新版 v2 记录始终以写入时的 `expiresAt` 为准，不再因白名单而免除过期。
 - 说明：Cloudflare KV 是最终一致存储，写入后其他边缘位置可能有短暂传播延迟。本服务不在跳转时写 KV，因此没有内置点击次数统计。
 
 ## 备注
