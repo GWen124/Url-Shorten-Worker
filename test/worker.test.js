@@ -119,6 +119,8 @@ describe('pages and metadata', () => {
     assert.match(html, /白名单公众短链永久有效/);
     assert.match(html, /id="whitelistPermanentToggle"[^>]*checked/);
     assert.match(html, /id="whitelistModeBadge"/);
+    assert.match(html, /id="whitelistPolicySuffix"/);
+    assert.match(html, /白名单域名永久有效/);
     assert.match(html, /关闭后，白名单仍允许公众创建/);
     assert.match(html, /永久链接/);
     assert.match(html, /id="permanentList"/);
@@ -162,7 +164,7 @@ describe('pages and metadata', () => {
     assert.equal(response.headers.get('Cache-Control'), 'no-store');
     const info = await readJson(response);
     assert.equal(info.ok, true);
-    assert.equal(info.version, '2.7.0');
+    assert.equal(info.version, '2.7.1');
     assert.equal(info.demoMode, true);
     assert.equal(info.defaultTtlMs, 259200000);
     assert.equal(info.defaultLen, 6);
@@ -1138,6 +1140,7 @@ describe('whitelist permanence switch', () => {
     let saved = await readJson(response);
     assert.equal(response.status, 200);
     assert.equal(saved.whitelistPermanentEnabled, true);
+    assert.equal((await readJson(await call(env, '/api/info'))).whitelistPermanentEnabled, true);
 
     response = await guestWithIp(env, 'https://loyal.test/public-old', '203.0.113.40');
     const guestOld = await readJson(response);
@@ -1158,6 +1161,7 @@ describe('whitelist permanence switch', () => {
     assert.equal(saved.whitelistPermanentEnabled, false);
     assert.equal(saved.removedWhitelistPermanentRecords, 1);
     assert.equal(saved.deletedRecords, 1);
+    assert.equal((await readJson(await call(env, '/api/info'))).whitelistPermanentEnabled, false);
     assert.equal(env.LINKS.store.has(guestOld.alias), false);
     assert.equal(await env.LINKS.get('__020_permanent_v1__:' + guestOld.alias), null);
     assert.equal(env.LINKS.store.has('white-admin-old'), true);
@@ -1202,6 +1206,7 @@ describe('whitelist permanence switch', () => {
     saved = await readJson(response);
     assert.equal(saved.whitelistPermanentEnabled, true);
     assert.equal(saved.removedWhitelistPermanentRecords, 0);
+    assert.equal((await readJson(await call(env, '/api/info'))).whitelistPermanentEnabled, true);
     assert.equal((await call(env, '/' + guestNew.alias)).status, 302);
     response = await guestWithIp(env, 'https://loyal.test/public-again', '203.0.113.42');
     assert.equal((await readJson(response)).expiresAt, null);

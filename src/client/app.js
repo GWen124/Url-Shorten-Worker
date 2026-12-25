@@ -26,6 +26,7 @@
     aliasInput: $('aliasInput'),
     shortPrefix: $('shortPrefix'),
     publicDefaultLabel: $('publicDefaultLabel'),
+    whitelistPolicySuffix: $('whitelistPolicySuffix'),
     expirySelect: $('expirySelect'),
     overwriteToggle: $('overwriteToggle'),
     adminNote: $('adminNote'),
@@ -126,6 +127,7 @@
     adminCreating: false,
     adminLimits: { enabled: true, daily: 300, ipHour: 10, ipDay: 30, maxUrl: 1024 },
     whitelistPermanentEnabled: true,
+    publicWhitelistPermanentEnabled: true,
     permanentLinks: [],
     adminPermanentBusy: false,
     adminPermanentLoading: false,
@@ -942,6 +944,11 @@
     el.adminLimitError.hidden = !message;
   }
 
+  function applyPublicWhitelistPolicy(enabled) {
+    state.publicWhitelistPermanentEnabled = enabled !== false;
+    el.whitelistPolicySuffix.hidden = !state.publicWhitelistPermanentEnabled;
+  }
+
   function applyPublicAvailability(enabled) {
     state.publicCreateDisabled = !enabled;
     if (!enabled) {
@@ -957,6 +964,7 @@
   function applyAdminLimits(data) {
     if (typeof data.whitelistPermanentEnabled === 'boolean') state.whitelistPermanentEnabled = data.whitelistPermanentEnabled;
     el.whitelistPermanentToggle.checked = state.whitelistPermanentEnabled;
+    applyPublicWhitelistPolicy(state.whitelistPermanentEnabled);
     safeText(el.whitelistModeBadge, state.whitelistPermanentEnabled ? '永久有效' : '仅管理员永久');
     safeText(el.whitelistDescription, state.whitelistPermanentEnabled
       ? '命中的域名及其子域名生成的短链永久有效；移除域名会立即删除该域名下已有的全部短链记录。'
@@ -1598,6 +1606,7 @@
         el.statusText.textContent = '服务在线 · 即刻可用';
         el.noticeBar.hidden = true;
       }
+      applyPublicWhitelistPolicy(info.whitelistPermanentEnabled !== false);
       applyPublicAvailability(info.publicCreateEnabled !== false);
       if (info.adminEnabled === false) {
         el.adminNote.textContent = '当前站点未启用管理员登录，高级创建、公开创建限制与云端设置暂不可用。';

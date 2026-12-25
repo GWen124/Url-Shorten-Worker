@@ -1,5 +1,5 @@
 // Worker source for 020 短链. `npm run build` bundles this file and the UI into the root index.js.
-const VERSION = '2.7.0';
+const VERSION = '2.7.1';
 const UI_HTML = /*__UI_HTML__*/ '';
 
 const DEFAULT_TIMEOUT = 1000 * 60 * 60 * 24 * 3;
@@ -1143,12 +1143,14 @@ async function handleRequest(request, env) {
     if (method !== 'GET' && method !== 'HEAD') return errorResponse(405, 'METHOD_NOT_ALLOWED', '不支持的请求方法。', config);
     let defaultTtlMs = config.shortenTimeout;
     let publicCreateEnabled = true;
+    let whitelistPermanentEnabled = true;
     let publicMaxUrlLength = Math.min(DEFAULT_PUBLIC_MAX_URL_LENGTH, config.maxUrlLength);
     try {
       if (env && env.LINKS && typeof env.LINKS.get === 'function') {
         const rules = await loadRuleSettings(env.LINKS, config);
         defaultTtlMs = rules.publicTtlMs;
         publicCreateEnabled = rules.publicCreateEnabled;
+        whitelistPermanentEnabled = rules.whitelistPermanentEnabled;
         publicMaxUrlLength = rules.publicMaxUrlLength;
       }
     } catch {
@@ -1162,6 +1164,7 @@ async function handleRequest(request, env) {
       notice: config.demoNotice,
       defaultTtlMs,
       publicCreateEnabled,
+      whitelistPermanentEnabled,
       publicMaxUrlLength,
       defaultLen: config.defaultLen,
       adminEnabled: Boolean(config.password),

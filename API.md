@@ -361,11 +361,12 @@ GET /api/info
 {
   "ok": true,
   "name": "020 短链",
-  "version": "2.7.0",
+  "version": "2.7.1",
   "demoMode": true,
   "notice": "注意：为防止示例服务被人滥用，故所有由 demo 网站生成的链接随时可能失效，如需长期使用请自行搭建。",
   "defaultTtlMs": 259200000,
   "publicCreateEnabled": true,
+  "whitelistPermanentEnabled": true,
   "publicMaxUrlLength": 1024,
   "defaultLen": 6,
   "adminEnabled": true,
@@ -373,7 +374,7 @@ GET /api/info
 }
 ```
 
-`defaultTtlMs` 是当前生效的公众默认有效期（云端为准，初始为 `SHORTEN_TIMEOUT`）；`publicCreateEnabled` 与 `publicMaxUrlLength` 供前端提前反映公众开关和长度上限。具体额度数值与今日用量只在管理员设置接口中返回。
+`defaultTtlMs` 是当前生效的公众默认有效期（云端为准，初始为 `SHORTEN_TIMEOUT`）；`publicCreateEnabled`、`whitelistPermanentEnabled` 与 `publicMaxUrlLength` 供前端提前反映公众创建开关、白名单公众永久开关和长度上限。主页在 `whitelistPermanentEnabled=false` 时隐藏「白名单域名永久有效」说明，只展示当前普通短链默认有效期；管理员在后台切换后当前页面立即更新，其他访客刷新或重新打开后更新。具体额度数值与今日用量只在管理员设置接口中返回。
 
 ## 健康检查
 
@@ -385,7 +386,7 @@ GET /api/health
 {
   "ok": true,
   "status": 200,
-  "version": "2.7.0",
+  "version": "2.7.1",
   "time": "2026-12-24T11:00:00.000Z"
 }
 ```
