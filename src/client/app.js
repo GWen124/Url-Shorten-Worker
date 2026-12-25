@@ -23,13 +23,9 @@
     clearUrlBtn: $('clearUrlBtn'),
     pasteBtn: $('pasteBtn'),
     urlHint: $('urlHint'),
-    advancedToggle: $('advancedToggle'),
-    advancedPanel: $('advancedPanel'),
-    advancedBadge: $('advancedBadge'),
     aliasInput: $('aliasInput'),
     shortPrefix: $('shortPrefix'),
     publicDefaultLabel: $('publicDefaultLabel'),
-    publicExpirySelect: $('publicExpirySelect'),
     expirySelect: $('expirySelect'),
     overwriteToggle: $('overwriteToggle'),
     adminNote: $('adminNote'),
@@ -73,6 +69,14 @@
     adminConsoleDialog: $('adminConsoleDialog'),
     adminConsoleClose: $('adminConsoleClose'),
     adminLogoutBtn: $('adminLogoutBtn'),
+    adminCreateForm: $('adminCreateForm'),
+    adminUrlInput: $('adminUrlInput'),
+    adminCreateBtn: $('adminCreateBtn'),
+    adminCreateError: $('adminCreateError'),
+    publicTtlForm: $('publicTtlForm'),
+    publicTtlSelect: $('publicTtlSelect'),
+    publicTtlSaveBtn: $('publicTtlSaveBtn'),
+    publicTtlStatus: $('publicTtlStatus'),
     whitelistForm: $('whitelistForm'),
     whitelistInput: $('whitelistInput'),
     whitelistAddBtn: $('whitelistAddBtn'),
@@ -99,6 +103,7 @@
     adminRules: { whitelist: [], blacklist: [] },
     adminRulesBusy: false,
     adminRulesLoading: false,
+    adminCreating: false,
   };
 
   let copyResetTimer = 0;
@@ -407,35 +412,10 @@
   function syncExpiryControls() {
     const authenticated = Boolean(state.adminCredential);
     const hasAlias = el.aliasInput.value.trim().length > 0;
-    // 登录后才允许调整：无后缀时调整本条随机短链，有后缀时只使用自定义后缀有效期。
-    const publicDisabled = !authenticated || hasAlias;
+    // 自定义后缀有效期只在高级创建填写了后缀后可用；公众默认有效期由后台单独保存。
     const customDisabled = !authenticated || !hasAlias;
-    el.publicExpirySelect.disabled = publicDisabled;
-    el.publicExpirySelect.closest('.select-wrap').classList.toggle('is-disabled', publicDisabled);
     el.expirySelect.disabled = customDisabled;
     el.expirySelect.closest('.select-wrap').classList.toggle('is-disabled', customDisabled);
-  }
-
-  function syncAdvancedBadge() {
-    syncExpiryControls();
-    const authenticated = Boolean(state.adminCredential);
-    const hasAlias = el.aliasInput.value.trim().length > 0;
-    const isCustomized = authenticated && Boolean(
-      hasAlias ||
-      el.overwriteToggle.checked ||
-      (hasAlias ? el.expirySelect.value !== '0' : el.publicExpirySelect.value !== state.publicDefaultExpiry)
-    );
-    el.advancedBadge.hidden = !isCustomized;
-  }
-
-  function setAdvanced(open) {
-    const expanded = Boolean(state.adminCredential) && open;
-    el.advancedPanel.hidden = !expanded;
-    el.advancedToggle.setAttribute('aria-expanded', expanded ? 'true' : 'false');
-  }
-
-  function openAdvanced() {
-    if (state.adminCredential && el.advancedPanel.hidden) setAdvanced(true);
   }
 
   function setLoading(loading) {
@@ -795,20 +775,8 @@
       return;
     }
 
+    // 主页面始终是公众通道，不携带任何管理员凭证；高级创建只存在于登录后的管理后台。
     const payload = { url: raw };
-    const authenticated = Boolean(state.adminCredential);
-    const alias = el.aliasInput.value.trim();
-    if (authenticated) payload.password = state.adminCredential;
-    if (authenticated && alias) {
-      // 自定义后缀：默认永久，也可选择其他有效期；后端会先校验管理员凭证。
-      payload.key = alias;
-      payload.expiresIn = Number(el.expirySelect.value) || 0;
-      if (el.overwriteToggle.checked) payload.overwrite = true;
-    } else if (authenticated && el.publicExpirySelect.value !== state.publicDefaultExpiry) {
-      // 管理员未填写自定义后缀时，可覆盖本条随机短链的默认有效期；显式传 0 表示改为永久。
-      payload.expiresIn = Number(el.publicExpirySelect.value) || 0;
-    }
-
     setLoading(true);
     try {
       let response;
@@ -840,16 +808,6 @@
       handleSuccess(data);
     } catch (error) {
       const message = error && error.isApiError ? error.message : '网络开小差了，请稍后再试。';
-      if (error && (error.code === 'ADMIN_REQUIRED' || error.code === 'INVALID_PASSWORD' || error.code === 'ADMIN_DISABLED')) {
-        const sessionMessage = error.code === 'ADMIN_DISABLED' ? error.message : '管理员登录已失效，请重新登录。';
-        endAdminSession();
-        openAdminLogin(sessionMessage);
-      }
-      if (error && error.code === 'ALIAS_TAKEN') {
-        openAdvanced();
-        el.aliasInput.focus();
-        el.aliasInput.select();
-      }
       setHint(message, 'error');
       showToast(message, 'error');
     } finally {
@@ -928,21 +886,53 @@
     el.adminPasswordToggle.title = '显示或隐藏密码';
   }
 
+  function showAdminCreateError(message) {
+    el.adminCreateError.textContent = message || '';
+    el.adminCreateError.hidden = !message;
+  }
+
+  function resetAdminCreateForm() {
+    el.adminUrlInput.value = '';
+    el.aliasInput.value = '';
+    el.overwriteToggle.checked = false;
+    el.expirySelect.value = '0';
+    showAdminCreateError('');
+    syncExpiryControls();
+  }
+
+  function setAdminCreating(busy) {
+    state.adminCreating = busy;
+    el.adminCreateBtn.disabled = busy;
+    el.adminCreateBtn.textContent = busy ? '正在生成…' : '生成管理员短链';
+  }
+
+  function renderPublicTtlControl(seconds, milliseconds) {
+    const normalizedSeconds = Number.isFinite(seconds) && seconds >= 0 ? Math.floor(seconds) : 0;
+    const normalizedMs = Number.isFinite(milliseconds) && milliseconds >= 0 ? milliseconds : normalizedSeconds * 1000;
+    const value = String(normalizedSeconds);
+    const label = normalizedMs > 0 ? formatDurationShort(normalizedMs) : '永久有效';
+    let option = Array.from(el.publicTtlSelect.options).find(function (item) { return item.value === value; });
+    if (!option) {
+      option = document.createElement('option');
+      option.value = value;
+      el.publicTtlSelect.appendChild(option);
+    }
+    option.textContent = label;
+    el.publicTtlSelect.value = value;
+    state.publicDefaultExpiry = value;
+    if (state.info) state.info.defaultTtlMs = normalizedMs;
+    safeText(el.publicTtlStatus, '当前生效：' + label);
+    safeText(el.publicDefaultLabel, label);
+  }
+
   function applyAdminSessionUI() {
     const authenticated = Boolean(state.adminCredential);
     el.adminEntryBtn.classList.toggle('is-authenticated', authenticated);
     el.adminEntryBtn.setAttribute('aria-label', authenticated ? '打开管理后台' : '管理员登录');
     el.adminEntryBtn.title = authenticated ? '打开管理后台' : '管理员登录';
     safeText(el.adminEntryLabel, authenticated ? '管理后台' : '管理员登录');
-    el.advancedToggle.hidden = !authenticated;
-    if (!authenticated) {
-      setAdvanced(false);
-      el.aliasInput.value = '';
-      el.overwriteToggle.checked = false;
-      el.expirySelect.value = '0';
-      el.publicExpirySelect.value = state.publicDefaultExpiry;
-    }
-    syncAdvancedBadge();
+    if (!authenticated) resetAdminCreateForm();
+    syncExpiryControls();
   }
 
   function renderRuleList(kind, domains) {
@@ -990,6 +980,8 @@
     el.blacklistInput.disabled = busy;
     el.whitelistAddBtn.disabled = busy;
     el.blacklistAddBtn.disabled = busy;
+    el.publicTtlSelect.disabled = busy;
+    el.publicTtlSaveBtn.disabled = busy;
     renderAdminRules();
   }
 
@@ -1102,6 +1094,9 @@
         whitelist: Array.isArray(data.whitelist) ? data.whitelist : [],
         blacklist: Array.isArray(data.blacklist) ? data.blacklist : [],
       };
+      if (Number.isFinite(data.publicTtlSeconds) && data.publicTtlSeconds >= 0) {
+        renderPublicTtlControl(data.publicTtlSeconds, Number.isFinite(data.publicTtlMs) ? data.publicTtlMs : data.publicTtlSeconds * 1000);
+      }
     } catch (error) {
       if (isAdminAuthError(error)) {
         state.adminRulesLoading = false;
@@ -1120,8 +1115,52 @@
       openAdminLogin();
       return;
     }
+    if (!el.adminUrlInput.value.trim() && el.urlInput.value.trim()) el.adminUrlInput.value = el.urlInput.value.trim();
+    el.adminUrlInput.maxLength = state.maxUrlLength;
+    showAdminCreateError('');
+    syncExpiryControls();
     openDialog(el.adminConsoleDialog);
     await loadAdminRules();
+  }
+
+  async function onAdminCreateSubmit(event) {
+    event.preventDefault();
+    if (state.adminCreating || !state.adminCredential) return;
+    const raw = el.adminUrlInput.value.trim();
+    const problem = validateUrl(raw);
+    if (problem) {
+      showAdminCreateError(problem);
+      el.adminUrlInput.focus();
+      return;
+    }
+    const payload = { url: raw };
+    const alias = el.aliasInput.value.trim();
+    if (alias) {
+      // 自定义后缀：默认永久，也可选择其他有效期；管理员凭证只通过 Authorization 头发送。
+      payload.key = alias;
+      payload.expiresIn = Number(el.expirySelect.value) || 0;
+      if (el.overwriteToggle.checked) payload.overwrite = true;
+    }
+    setAdminCreating(true);
+    showAdminCreateError('');
+    try {
+      const data = await adminFetch('/api/shorten', { method: 'POST', body: JSON.stringify(payload) });
+      closeDialog(el.adminConsoleDialog);
+      resetAdminCreateForm();
+      handleSuccess(data);
+    } catch (error) {
+      if (isAdminAuthError(error)) {
+        expireAdminSession(error.code === 'ADMIN_DISABLED' ? error.message : '管理员登录已失效，请重新登录。');
+      } else {
+        showAdminCreateError(error && error.message ? error.message : '生成短链失败，请稍后再试。');
+        if (error && (error.code === 'INVALID_ALIAS' || error.code === 'RESERVED_ALIAS' || error.code === 'ALIAS_TAKEN')) {
+          el.aliasInput.focus();
+          el.aliasInput.select();
+        }
+      }
+    } finally {
+      setAdminCreating(false);
+    }
   }
 
   function logoutAdmin(notify) {
@@ -1129,20 +1168,27 @@
     if (notify) showToast('已退出管理员登录。');
   }
 
-  async function persistAdminRules(nextWhitelist, nextBlacklist) {
+  async function persistAdminRules(nextWhitelist, nextBlacklist, nextPublicTtlSeconds, context) {
     if (state.adminRulesBusy || !state.adminCredential) return false;
     setAdminRulesBusy(true);
     try {
+      const ttlSeconds = nextPublicTtlSeconds === undefined ? Number(state.publicDefaultExpiry) : nextPublicTtlSeconds;
       const data = await adminFetch('/api/admin/settings', {
         method: 'POST',
-        body: JSON.stringify({ whitelist: nextWhitelist, blacklist: nextBlacklist }),
+        body: JSON.stringify({ whitelist: nextWhitelist, blacklist: nextBlacklist, publicTtlSeconds: ttlSeconds }),
       });
       state.adminRules = {
         whitelist: Array.isArray(data.whitelist) ? data.whitelist : [],
         blacklist: Array.isArray(data.blacklist) ? data.blacklist : [],
       };
-      let message = '域名规则已保存。';
-      if (Array.isArray(data.removedWhitelist) && data.removedWhitelist.length > 0) {
+      if (Number.isFinite(data.publicTtlSeconds) && data.publicTtlSeconds >= 0) {
+        renderPublicTtlControl(data.publicTtlSeconds, Number.isFinite(data.publicTtlMs) ? data.publicTtlMs : data.publicTtlSeconds * 1000);
+      }
+      let message = '管理员设置已保存。';
+      if (context === 'ttl') {
+        const label = Number.isFinite(data.publicTtlMs) && data.publicTtlMs > 0 ? formatDurationShort(data.publicTtlMs) : '永久有效';
+        message = '公众短链默认有效期已更新为 ' + label + '，所有新生成的普通短链立即生效。';
+      } else if (Array.isArray(data.removedWhitelist) && data.removedWhitelist.length > 0) {
         message = data.deletedRecords > 0
           ? '已移出白名单，并立即删除 ' + data.deletedRecords + ' 条相关短链。'
           : '已移出白名单，该域名下没有需要清除的旧短链。';
@@ -1165,6 +1211,13 @@
     } finally {
       if (state.adminCredential) setAdminRulesBusy(false);
     }
+  }
+
+  async function onPublicTtlSubmit(event) {
+    event.preventDefault();
+    if (state.adminRulesBusy || !state.adminCredential) return;
+    const seconds = Number(el.publicTtlSelect.value) || 0;
+    await persistAdminRules(state.adminRules.whitelist.slice(), state.adminRules.blacklist.slice(), seconds, 'ttl');
   }
 
   async function onRuleAdd(kind, event) {
@@ -1212,24 +1265,7 @@
         el.urlInput.maxLength = info.maxUrlLength;
       }
       if (Number.isFinite(info.defaultTtlMs) && info.defaultTtlMs >= 0) {
-        const defaultTtlMs = info.defaultTtlMs;
-        const defaultSeconds = Math.floor(defaultTtlMs / 1000);
-        const defaultValue = String(defaultSeconds);
-        const options = Array.from(el.publicExpirySelect.options);
-        options.forEach(function (option) {
-          option.textContent = option.textContent.replace('（默认）', '');
-        });
-        let defaultOption = options.find(function (option) { return option.value === defaultValue; });
-        if (!defaultOption) {
-          defaultOption = document.createElement('option');
-          defaultOption.value = defaultValue;
-          el.publicExpirySelect.appendChild(defaultOption);
-        }
-        const defaultLabel = defaultTtlMs > 0 ? formatDurationShort(defaultTtlMs) : '永久有效';
-        defaultOption.textContent = defaultLabel + '（默认）';
-        el.publicExpirySelect.value = defaultValue;
-        state.publicDefaultExpiry = defaultValue;
-        safeText(el.publicDefaultLabel, defaultLabel);
+        renderPublicTtlControl(Math.floor(info.defaultTtlMs / 1000), info.defaultTtlMs);
       }
       if (info.demoMode) {
         el.statusText.textContent = '演示模式 · 即刻可用';
@@ -1263,14 +1299,11 @@
     });
     el.pasteBtn.addEventListener('click', onPasteClick);
 
-    el.advancedToggle.addEventListener('click', function () {
-      const expanded = el.advancedToggle.getAttribute('aria-expanded') === 'true';
-      setAdvanced(!expanded);
+    el.aliasInput.addEventListener('input', syncExpiryControls);
+    el.adminUrlInput.addEventListener('input', function () {
+      showAdminCreateError('');
     });
-    el.aliasInput.addEventListener('input', syncAdvancedBadge);
-    el.publicExpirySelect.addEventListener('change', syncAdvancedBadge);
-    el.expirySelect.addEventListener('change', syncAdvancedBadge);
-    el.overwriteToggle.addEventListener('change', syncAdvancedBadge);
+    el.adminCreateForm.addEventListener('submit', onAdminCreateSubmit);
 
     el.adminEntryBtn.addEventListener('click', function () {
       if (state.adminCredential) openAdminConsole();
@@ -1314,6 +1347,7 @@
     el.adminLogoutBtn.addEventListener('click', function () {
       logoutAdmin(true);
     });
+    el.publicTtlForm.addEventListener('submit', onPublicTtlSubmit);
     el.whitelistForm.addEventListener('submit', function (event) {
       onRuleAdd('whitelist', event);
     });

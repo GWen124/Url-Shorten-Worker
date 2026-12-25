@@ -12,7 +12,7 @@
 - [创建短链 `POST /api/shorten`](#创建短链)
 - [旧版入口 `POST /`](#旧版入口)
 - [管理员登录 `POST /api/admin/login`](#管理员登录)
-- [域名规则设置 `GET/POST /api/admin/settings`](#域名规则设置)
+- [管理员云端设置 `GET/POST /api/admin/settings`](#管理员云端设置)
 - [运行时信息 `GET /api/info`](#运行时信息)
 - [健康检查 `GET /api/health`](#健康检查)
 - [访问短链 `GET /:key`](#访问短链)
@@ -34,7 +34,7 @@ Content-Type: application/json
 | --- | --- | --- | --- |
 | `url` | string | 是 | 目标网址，必须以 `http://` 或 `https://` 开头。会去除首尾空白并用 `URL` 规范化；不能包含用户名/密码，不能指向当前短链站点自身。长度上限由 `MAX_URL_LENGTH` 控制，默认 4096 |
 | `key` | string | 否 | 自定义后缀，仅管理员可用。会去除空白并转小写，需为 2–32 位小写字母、数字、`-` 或 `_`，且以字母或数字开头。`alias` 可作为同义词；留空则随机生成 |
-| `expiresIn` | number \| string | 否 | 仅管理员可用。有效期秒数，非零时至少 60 秒、最多 10 年（315360000 秒）。指定 `key` 时：省略或 `0` 表示自定义后缀永久有效；传非零秒数则按该值过期。未指定 `key` 时：省略表示继续使用普通短链默认有效期（`SHORTEN_TIMEOUT`，默认 3 天）；传非零秒数可覆盖本条随机短链的有效期；显式传 `0` 表示改为永久。目标命中白名单时始终永久有效；目标命中黑名单时直接返回 400。访客传非零值仍返回 403 |
+| `expiresIn` | number \| string | 否 | 仅管理员可用。有效期秒数，非零时至少 60 秒、最多 10 年（315360000 秒）。指定 `key` 时：省略或 `0` 表示自定义后缀永久有效；传非零秒数则按该值过期。未指定 `key` 时：省略表示继续使用普通短链默认有效期（云端 `publicTtlSeconds`，初始种子为 `SHORTEN_TIMEOUT`，默认 3 天）；传非零秒数可作为程序化接口的单条覆盖；显式传 `0` 表示改为永久。网页端只在管理后台提供全局默认值和自定义后缀设置。目标命中白名单时始终永久有效；目标命中黑名单时直接返回 400。访客传非零值仍返回 403 |
 | `overwrite` | boolean | 否 | 仅管理员且指定 `key` 时生效。默认 `false`：后缀已存在且未过期时返回 409；设为 `true` 才覆盖原记录 |
 | `password` | string | 否 | 管理密码。也可以用 `Authorization: Bearer <password>` 请求头，二者同时存在时以请求头为准 |
 | `hash` | string | 否 | **已废弃**。旧版的 `md5(url + password)` 凭证不再被接受 |
@@ -76,9 +76,9 @@ HTTP `200 OK`：
 - **白名单优先**：目标主机命中白名单（精确匹配或其任意子域名）时 `expiresAt: null`，永久有效；即使请求携带了管理员 `expiresIn` 也按白名单永久保存。
 - **黑名单拒绝**：目标主机命中黑名单（精确匹配或其任意子域名）时返回 400 `BLOCKED_HOST`，不会创建记录。
 - **黑名单优先于旧记录**：加入黑名单后，指向该域名及子域名的已有短链立即失效并清除；从白名单移除后，旧的永久记录也不再有效。
-- **普通默认**：非白名单目标，未传 `expiresIn` 时使用 `createdAt + SHORTEN_TIMEOUT`（默认 3 天）；`SHORTEN_TIMEOUT=0` 时为 `null`。
+- **普通默认**：非白名单目标，未传 `expiresIn` 时使用 `createdAt + 当前公众默认有效期`。该值来自云端设置的 `publicTtlSeconds`（初始种子 `SHORTEN_TIMEOUT`，默认 3 天）；为 `0` 时 `expiresAt: null`。管理员修改并保存后，所有访客新建的普通短链立即生效。
 - **管理员自定义后缀**：非白名单目标且指定 `key`，未传 `expiresIn` 或传 `0` 时 `null`（永久）；传非零值时为 `createdAt + expiresIn * 1000`。
-- **管理员随机短链**：非白名单目标未指定 `key`，可传非零 `expiresIn` 覆盖默认有效期；显式传 `0` 则改为永久。省略时仍走普通默认。
+- **管理员随机短链**：非白名单目标未指定 `key`，省略 `expiresIn` 时走当时的全局公众默认值。程序化 API 仍可传非零 `expiresIn` 单条覆盖，或显式传 `0` 改为永久；网页管理后台的「高级创建」不提供随机短链单条覆盖。
 
 ### 访客示例
 
@@ -195,9 +195,9 @@ Content-Type: application/json
 
 登录接口不会签发或回显额外凭证；后台请求继续使用同一管理密码作为 Bearer。网页端仅在当前页面的 JavaScript 内存中保留密码，不写入 localStorage 或 cookie，刷新页面、关闭弹窗后就需要重新登录。请始终在 HTTPS 下调用。
 
-## 域名规则设置
+## 管理员云端设置
 
-后台的白名单 / 黑名单保存在 `LINKS` KV 的内部配置键 `__020_settings_v1__`，不需要额外创建命名空间。两个接口都需要管理员凭证：
+后台的公众短链默认有效期、白名单、黑名单一起保存在 `LINKS` KV 的内部配置键 `__020_settings_v1__`，不需要额外创建命名空间。两个接口都需要管理员凭证：
 
 ```http
 GET /api/admin/settings
@@ -209,13 +209,15 @@ Authorization: Bearer <password>
   "ok": true,
   "whitelist": ["gw124.com", "example.org"],
   "blacklist": ["spam.example"],
+  "publicTtlSeconds": 604800,
+  "publicTtlMs": 604800000,
   "persisted": true
 }
 ```
 
-`persisted=false` 表示云端还没有保存过名单，此时返回的是环境变量 `WHITE_LIST` / `BLOCKED_HOSTS` 作为初始种子。首次保存后 `persisted=true`，环境变量不再覆盖云端名单。
+`persisted=false` 表示云端还没有保存过后台设置，此时返回环境变量 `WHITE_LIST` / `BLOCKED_HOSTS` / `SHORTEN_TIMEOUT` 作为初始种子。首次保存后 `persisted=true`，环境变量不再覆盖云端默认期限与名单。
 
-保存完整名单（整体替换）：
+保存完整设置（整体替换名单，默认期限一起保存）：
 
 ```http
 POST /api/admin/settings
@@ -224,7 +226,8 @@ Content-Type: application/json
 
 {
   "whitelist": ["gw124.com", "example.org"],
-  "blacklist": ["spam.example"]
+  "blacklist": ["spam.example"],
+  "publicTtlSeconds": 604800
 }
 ```
 
@@ -233,6 +236,8 @@ Content-Type: application/json
   "ok": true,
   "whitelist": ["gw124.com", "example.org"],
   "blacklist": ["spam.example"],
+  "publicTtlSeconds": 604800,
+  "publicTtlMs": 604800000,
   "removedWhitelist": [],
   "addedBlacklist": [],
   "deletedRecords": 0,
@@ -242,6 +247,7 @@ Content-Type: application/json
 
 规则与校验：
 
+- `publicTtlSeconds` 是全体公众短链的默认有效期秒数：`0` 表示永久；非零时至少 60 秒、最多 10 年，非法值返回 400 `INVALID_EXPIRY` 且不会修改已保存设置。省略该字段时沿用上一次保存的值；首次保存前来自 `SHORTEN_TIMEOUT` 种子。它只影响之后新建的普通短链，已有记录不变；白名单永久与黑名单禁止始终优先。
 - 域名会转为小写并规范化；可以提交 `example.com`、`*.example.com` 或带协议的完整 URL，最终只保存主机名。匹配规则包含域名本身及任意深度的子域名。
 - 单个名单最多 200 个域名；同一域名不能同时在两个名单中，返回 400 `DOMAIN_RULE_CONFLICT`。
 - **白名单**：命中目标的短链永久有效，且不受 `DEMO_MODE=false` 限制。
@@ -264,7 +270,7 @@ GET /api/info
 {
   "ok": true,
   "name": "020 短链",
-  "version": "2.4.0",
+  "version": "2.5.0",
   "demoMode": true,
   "notice": "注意：为防止示例服务被人滥用，故所有由 demo 网站生成的链接随时可能失效，如需长期使用请自行搭建。",
   "defaultTtlMs": 259200000,
@@ -284,7 +290,7 @@ GET /api/health
 {
   "ok": true,
   "status": 200,
-  "version": "2.4.0",
+  "version": "2.5.0",
   "time": "2026-12-24T11:00:00.000Z"
 }
 ```
@@ -325,10 +331,10 @@ GET /:key
 
 - `owner` 为 `admin` 或 `guest`，仅用于说明来源。
 - 白名单目标生成的永久记录带有 `"permanentReason":"whitelist"`；白名单移除后，即使旧 KV 列出的结果尚未传播到当前边缘，跳转也会立即将其判为失效并尝试删除。
-- 域名规则另存于内部键 `__020_settings_v1__`：`{ "v": 1, "whitelist": [...], "blacklist": [...], "updatedAt": 毫秒时间戳 }`，不会设置过期 TTL。
-- 当 `REMOVE_COMPLETELY=true`（默认）且记录有 `expiresAt` 时，写入 KV 会带 `expirationTtl = max(60, ceil((expiresAt - now) / 1000))`，让 Cloudflare 自动清理。KV 的 TTL 最小为 60 秒，所以短于 60 秒的全局超时只影响 TTL 粒度，真正是否过期始终由 `expiresAt` / `SHORTEN_TIMEOUT` 精确判断。
+- 后台设置另存于内部键 `__020_settings_v1__`：`{ "v": 1, "whitelist": [...], "blacklist": [...], "publicTtlSeconds": 604800, "updatedAt": 毫秒时间戳 }`，不会设置过期 TTL。`/api/info.defaultTtlMs` 返回当前生效的公众默认值（存储的秒数 × 1000）。
+- 当 `REMOVE_COMPLETELY=true`（默认）且记录有 `expiresAt` 时，写入 KV 会带 `expirationTtl = max(60, ceil((expiresAt - now) / 1000))`，让 Cloudflare 自动清理。KV 的 TTL 最小为 60 秒，所以短于 60 秒的全局超时只影响 TTL 粒度，真正是否过期始终由 `expiresAt` / 写入时生效的公众默认期限精确判断。
 - 当 `REMOVE_COMPLETELY=false` 时不设置 KV TTL，也不在访问过期记录时删除它，方便在后台查看历史写入；但访问仍返回 404，占用的 key 在自定义后缀冲突检查中视为已过期、可以被重新占用。
-- 旧数据兼容规则：`mode=0` 视为管理员永久；其他 `mode` 的旧记录按当前 `SHORTEN_TIMEOUT`、创建时间及读取时的白名单动态判断（旧版白名单记录继续永久）；最初的纯 URL 记录视为永久。新版 v2 记录以写入时的 `expiresAt` 为准；`permanentReason=whitelist` 的记录随白名单移除而立即失效，黑名单目标无论新旧都不再允许跳转。
+- 旧数据兼容规则：`mode=0` 视为管理员永久；其他 `mode` 的旧记录按当前生效的公众默认期限（云端设置优先，否则 `SHORTEN_TIMEOUT`）、创建时间及读取时的白名单动态判断（旧版白名单记录继续永久）；最初的纯 URL 记录视为永久。新版 v2 记录以写入时的 `expiresAt` 为准；`permanentReason=whitelist` 的记录随白名单移除而立即失效，黑名单目标无论新旧都不再允许跳转。
 - 说明：Cloudflare KV 是最终一致存储，写入后其他边缘位置可能有短暂传播延迟。本服务不在跳转时写 KV，因此没有内置点击次数统计。
 
 ## 备注

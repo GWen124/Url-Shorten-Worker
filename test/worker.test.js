@@ -82,21 +82,29 @@ describe('pages and metadata', () => {
     assert.match(html, /--font-sans: "Orbitron", "Noto Sans SC"/);
     assert.match(html, /data-theme-option="system"/);
     assert.match(html, /跟随系统/);
-    assert.match(html, /公众短链有效期/);
-    assert.match(html, /id="publicExpirySelect" disabled/);
-    assert.match(html, /<option value="259200" selected>3 天（默认）<\/option>/);
+    assert.match(html, /公众短链默认有效期/);
+    assert.match(html, /id="publicTtlForm"/);
+    assert.match(html, /id="publicTtlSelect" disabled/);
+    assert.match(html, /id="publicTtlSaveBtn"[^>]*disabled/);
+    assert.match(html, /<option value="259200" selected>3 天<\/option>/);
+    assert.equal(html.includes('id="publicExpirySelect"'), false);
     assert.match(html, /自定义后缀有效期/);
     assert.match(html, /id="expirySelect"[^>]*disabled/);
     assert.equal((html.match(/<option value="259200">3 天<\/option>/g) || []).length, 1);
     assert.match(html, /id="adminEntryBtn"/);
-    assert.match(html, /id="advancedToggle"[^>]*hidden/);
     assert.match(html, /管理员登录/);
     assert.match(html, /id="adminLoginDialog"/);
     assert.match(html, /id="adminConsoleDialog"/);
-    assert.match(html, /域名访问规则/);
+    assert.match(html, /管理员设置/);
+    assert.match(html, /id="adminCreateForm"/);
+    assert.match(html, /高级创建/);
+    assert.match(html, /id="adminUrlInput"/);
+    assert.match(html, /id="adminCreateBtn"/);
     assert.match(html, /加入白名单/);
     assert.match(html, /加入黑名单/);
     assert.equal(html.includes('id="passwordInput"'), false);
+    assert.equal(html.includes('id="advancedToggle"'), false);
+    assert.equal(html.includes('id="advancedPanel"'), false);
     assert.match(html, /020 短链/);
     assert.match(html, /id="shortenForm"/);
     assert.match(html, /id="qrDialog"/);
@@ -130,7 +138,7 @@ describe('pages and metadata', () => {
     assert.equal(response.headers.get('Cache-Control'), 'no-store');
     const info = await readJson(response);
     assert.equal(info.ok, true);
-    assert.equal(info.version, '2.4.0');
+    assert.equal(info.version, '2.5.0');
     assert.equal(info.demoMode, true);
     assert.equal(info.defaultTtlMs, 259200000);
     assert.equal(info.defaultLen, 6);
@@ -674,6 +682,76 @@ describe('admin login and cloud domain rules', () => {
     let body = await readJson(response);
     assert.equal(body.expiresAt - body.createdAt, 259200000);
     assert.equal(JSON.parse(env.LINKS.puts.at(-1).value).permanentReason, undefined);
+  });
+
+  test('admin changes the global public default expiry for every public client', async () => {
+    const env = makeEnv({ WHITE_LIST: '["loyal.test"]', SHORTEN_TIMEOUT: '1000 * 60 * 60 * 24 * 3' });
+    let response = await saveRules(env, { whitelist: ['loyal.test'], blacklist: [], publicTtlSeconds: 604800 });
+    assert.equal(response.status, 200);
+    let saved = await readJson(response);
+    assert.equal(saved.publicTtlSeconds, 604800);
+    assert.equal(saved.publicTtlMs, 604800000);
+    assert.equal(env.LINKS.store.get('__020_settings_v1__').value.includes('"publicTtlSeconds":604800'), true);
+
+    let info = await readJson(await call(env, '/api/info'));
+    assert.equal(info.defaultTtlMs, 604800000);
+
+    for (let index = 0; index < 2; index += 1) {
+      response = await postJson(env, { url: 'https://public-' + index + '.test/page' });
+      assert.equal(response.status, 200);
+      const body = await readJson(response);
+      assert.equal(body.expiresAt - body.createdAt, 604800000);
+      assert.equal(env.LINKS.puts.at(-1).options.expirationTtl, 604800);
+    }
+
+    response = await postJson(env, { url: 'https://loyal.test/page' });
+    assert.equal((await readJson(response)).expiresAt, null);
+    assert.equal(env.LINKS.puts.at(-1).options.expirationTtl, undefined);
+
+    response = await postJson(env, { url: 'https://admin-random.test/page', password: ADMIN_PASSWORD });
+    assert.equal(response.status, 200);
+    const adminRandom = await readJson(response);
+    assert.equal(adminRandom.expiresAt - adminRandom.createdAt, 604800000);
+
+    // 保存其他设置但不传有效期时，沿用已保存的公众默认值。
+    response = await saveRules(env, { whitelist: ['loyal.test', 'extra.test'], blacklist: [] });
+    saved = await readJson(response);
+    assert.equal(saved.publicTtlSeconds, 604800);
+
+    // 改为永远不过期后，新公众短链立即永久。
+    response = await saveRules(env, { whitelist: ['loyal.test'], blacklist: [], publicTtlSeconds: 0 });
+    saved = await readJson(response);
+    assert.equal(saved.publicTtlSeconds, 0);
+    info = await readJson(await call(env, '/api/info'));
+    assert.equal(info.defaultTtlMs, 0);
+    response = await postJson(env, { url: 'https://public-forever.test/page' });
+    const forever = await readJson(response);
+    assert.equal(forever.expiresAt, null);
+    assert.deepEqual(env.LINKS.puts.at(-1).options, {});
+
+    // 非法值不会覆盖已保存设置。
+    for (const bad of [30, -1, 'abc', 11 * 365 * 24 * 60 * 60]) {
+      response = await saveRules(env, { whitelist: ['loyal.test'], blacklist: [], publicTtlSeconds: bad });
+      assert.equal(response.status, 400, String(bad));
+      assert.equal((await readJson(response)).code, 'INVALID_EXPIRY');
+    }
+    info = await readJson(await call(env, '/api/info'));
+    assert.equal(info.defaultTtlMs, 0);
+  });
+
+  test('admin settings seeded from env expose the env default until first save and old stored rules fall back safely', async () => {
+    const env = makeEnv({ SHORTEN_TIMEOUT: '1000 * 60 * 60' });
+    let rules = await readJson(await call(env, '/api/admin/settings', { headers: adminHeaders }));
+    assert.equal(rules.publicTtlSeconds, 3600);
+    assert.equal(rules.publicTtlMs, 3600000);
+    assert.equal(rules.persisted, false);
+
+    env.LINKS.seed('__020_settings_v1__', JSON.stringify({ v: 1, whitelist: ['old-rule.test'], blacklist: [], updatedAt: 1 }));
+    rules = await readJson(await call(env, '/api/admin/settings', { headers: adminHeaders }));
+    assert.equal(rules.persisted, true);
+    assert.deepEqual(rules.whitelist, ['old-rule.test']);
+    assert.equal(rules.publicTtlSeconds, 3600);
+    assert.equal((await readJson(await call(env, '/api/info'))).defaultTtlMs, 3600000);
   });
 
   test('domain rule validation rejects malformed input, overlap and oversized lists without overwriting', async () => {

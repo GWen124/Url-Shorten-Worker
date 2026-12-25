@@ -1,5 +1,5 @@
 // Worker source for 020 短链. `npm run build` bundles this file and the UI into the root index.js.
-const VERSION = '2.4.0';
+const VERSION = '2.5.0';
 const UI_HTML = /*__UI_HTML__*/ '';
 
 const DEFAULT_TIMEOUT = 1000 * 60 * 60 * 24 * 3;
@@ -76,28 +76,44 @@ function normalizeAdminRuleList(value, label) {
   return result;
 }
 
+function seedPublicTtl(config) {
+  return {
+    publicTtlSeconds: config.shortenTimeout > 0 ? Math.floor(config.shortenTimeout / 1000) : 0,
+    publicTtlMs: config.shortenTimeout,
+  };
+}
+
 function parseRuleSettings(raw, config) {
+  const seed = seedPublicTtl(config);
   if (raw) {
     try {
       const parsed = JSON.parse(raw);
       if (parsed && parsed.v === 1 && Array.isArray(parsed.whitelist) && Array.isArray(parsed.blacklist)) {
-        return { whitelist: normalizeRuleList(parsed.whitelist), blacklist: normalizeRuleList(parsed.blacklist), stored: true };
+        const hasStoredTtl = Number.isFinite(parsed.publicTtlSeconds) && parsed.publicTtlSeconds >= 0;
+        const publicTtlSeconds = hasStoredTtl ? Math.floor(parsed.publicTtlSeconds) : seed.publicTtlSeconds;
+        return {
+          whitelist: normalizeRuleList(parsed.whitelist),
+          blacklist: normalizeRuleList(parsed.blacklist),
+          publicTtlSeconds,
+          publicTtlMs: hasStoredTtl ? publicTtlSeconds * 1000 : seed.publicTtlMs,
+          stored: true,
+        };
       }
     } catch {
       // 配置损坏时退回环境变量种子，保证站点仍可用。
     }
   }
-  return { whitelist: normalizeRuleList(config.whiteList || []), blacklist: normalizeRuleList(config.blockedHosts || []), stored: false };
+  return { whitelist: normalizeRuleList(config.whiteList || []), blacklist: normalizeRuleList(config.blockedHosts || []), ...seed, stored: false };
 }
 
-/** 首次保存前使用环境变量作为种子；保存后云端设置即成为唯一规则来源。 */
+/** 首次保存前使用环境变量作为种子；保存后云端设置即成为唯一规则与默认有效期来源。 */
 async function loadRuleSettings(kv, config) {
   const raw = await kv.get(SETTINGS_KEY);
   return parseRuleSettings(raw, config);
 }
 
-async function saveRuleSettings(kv, whitelist, blacklist) {
-  const value = JSON.stringify({ v: 1, whitelist, blacklist, updatedAt: Date.now() });
+async function saveRuleSettings(kv, whitelist, blacklist, publicTtlSeconds) {
+  const value = JSON.stringify({ v: 1, whitelist, blacklist, publicTtlSeconds, updatedAt: Date.now() });
   await kv.put(SETTINGS_KEY, value);
 }
 
@@ -526,7 +542,7 @@ async function handleShorten(request, env, config) {
 
   const kv = getKv(env);
   const rules = await loadRuleSettings(kv, config);
-  const effectiveConfig = { ...config, whiteList: rules.whitelist, blockedHosts: rules.blacklist };
+  const effectiveConfig = { ...config, whiteList: rules.whitelist, blockedHosts: rules.blacklist, shortenTimeout: rules.publicTtlMs };
   const requestUrl = new URL(request.url);
   const target = validateTargetUrl(body.url, effectiveConfig, requestUrl);
   const admin = auth.valid;
@@ -613,7 +629,7 @@ async function handleAdminGetSettings(request, env, config) {
   assertAdminAuth(auth, config);
   const kv = getKv(env);
   const rules = await loadRuleSettings(kv, config);
-  return jsonResponse({ ok: true, whitelist: rules.whitelist, blacklist: rules.blacklist, persisted: rules.stored }, 200, config);
+  return jsonResponse({ ok: true, whitelist: rules.whitelist, blacklist: rules.blacklist, publicTtlSeconds: rules.publicTtlSeconds, publicTtlMs: rules.publicTtlMs, persisted: rules.stored }, 200, config);
 }
 
 async function handleAdminSaveSettings(request, env, config) {
@@ -627,6 +643,8 @@ async function handleAdminSaveSettings(request, env, config) {
   }
   const kv = getKv(env);
   const previous = await loadRuleSettings(kv, config);
+  const hasPublicTtl = body.publicTtlSeconds !== undefined && body.publicTtlSeconds !== null && body.publicTtlSeconds !== '';
+  const publicTtlSeconds = hasPublicTtl ? parseExpiresIn(body.publicTtlSeconds) : previous.publicTtlSeconds;
   const removedWhitelist = previous.whitelist.filter((domain) => !whitelist.includes(domain));
   const addedBlacklist = blacklist.filter((domain) => !previous.blacklist.includes(domain));
   const purgeDomains = [...removedWhitelist];
@@ -641,10 +659,10 @@ async function handleAdminSaveSettings(request, env, config) {
     }
   }
   try {
-    await saveRuleSettings(kv, whitelist, blacklist);
+    await saveRuleSettings(kv, whitelist, blacklist, publicTtlSeconds);
   } catch (error) {
     console.error('KV settings write failed:', error && error.message ? error.message : error);
-    throw new HttpError(503, 'KV_WRITE_FAILED', '域名规则保存失败，请稍后重试。');
+    throw new HttpError(503, 'KV_WRITE_FAILED', '管理员设置保存失败，请稍后重试。');
   }
   let deletedRecords = 0;
   for (const name of purgeKeys) {
@@ -659,6 +677,8 @@ async function handleAdminSaveSettings(request, env, config) {
     ok: true,
     whitelist,
     blacklist,
+    publicTtlSeconds,
+    publicTtlMs: publicTtlSeconds * 1000,
     removedWhitelist,
     addedBlacklist,
     deletedRecords,
@@ -737,13 +757,22 @@ async function handleRequest(request, env) {
 
   if (pathname === '/api/info') {
     if (method !== 'GET' && method !== 'HEAD') return errorResponse(405, 'METHOD_NOT_ALLOWED', '不支持的请求方法。', config);
+    let defaultTtlMs = config.shortenTimeout;
+    try {
+      if (env && env.LINKS && typeof env.LINKS.get === 'function') {
+        const rules = await loadRuleSettings(env.LINKS, config);
+        defaultTtlMs = rules.publicTtlMs;
+      }
+    } catch {
+      // KV 暂时不可读时使用环境变量种子展示，创建短链时仍会进行严格检查。
+    }
     const payload = {
       ok: true,
       name: '020 短链',
       version: VERSION,
       demoMode: config.demoMode,
       notice: config.demoNotice,
-      defaultTtlMs: config.shortenTimeout,
+      defaultTtlMs,
       defaultLen: config.defaultLen,
       adminEnabled: Boolean(config.password),
       maxUrlLength: config.maxUrlLength,
@@ -785,7 +814,7 @@ async function handleRequest(request, env) {
       if (key && !key.includes('/') && key.length <= 128) {
         const kv = getKv(env);
         const rules = await loadRuleSettings(kv, config);
-        const effectiveConfig = { ...config, whiteList: rules.whitelist, blockedHosts: rules.blacklist };
+        const effectiveConfig = { ...config, whiteList: rules.whitelist, blockedHosts: rules.blacklist, shortenTimeout: rules.publicTtlMs };
         const record = await loadTarget(kv, key, effectiveConfig);
         if (record) {
           return new Response(null, {
