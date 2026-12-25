@@ -33,6 +33,16 @@ class MemoryKV {
     this.deleted.push(key);
     this.store.delete(key);
   }
+  async list(options = {}) {
+    const prefix = options.prefix || '';
+    const limit = Number(options.limit) > 0 ? Number(options.limit) : 1000;
+    const names = [...this.store.keys()].filter((name) => name.startsWith(prefix)).sort();
+    const start = options.cursor ? Number(options.cursor) : 0;
+    const page = names.slice(start, start + limit);
+    const next = start + page.length;
+    const complete = next >= names.length;
+    return { keys: page.map((name) => ({ name })), list_complete: complete, ...(complete ? {} : { cursor: String(next) }) };
+  }
 }
 
 function makeEnv(overrides = {}) {
@@ -78,6 +88,15 @@ describe('pages and metadata', () => {
     assert.match(html, /自定义后缀有效期/);
     assert.match(html, /id="expirySelect"[^>]*disabled/);
     assert.equal((html.match(/<option value="259200">3 天<\/option>/g) || []).length, 1);
+    assert.match(html, /id="adminEntryBtn"/);
+    assert.match(html, /id="advancedToggle"[^>]*hidden/);
+    assert.match(html, /管理员登录/);
+    assert.match(html, /id="adminLoginDialog"/);
+    assert.match(html, /id="adminConsoleDialog"/);
+    assert.match(html, /域名访问规则/);
+    assert.match(html, /加入白名单/);
+    assert.match(html, /加入黑名单/);
+    assert.equal(html.includes('id="passwordInput"'), false);
     assert.match(html, /020 短链/);
     assert.match(html, /id="shortenForm"/);
     assert.match(html, /id="qrDialog"/);
@@ -111,7 +130,7 @@ describe('pages and metadata', () => {
     assert.equal(response.headers.get('Cache-Control'), 'no-store');
     const info = await readJson(response);
     assert.equal(info.ok, true);
-    assert.equal(info.version, '2.3.1');
+    assert.equal(info.version, '2.4.0');
     assert.equal(info.demoMode, true);
     assert.equal(info.defaultTtlMs, 259200000);
     assert.equal(info.defaultLen, 6);
@@ -284,7 +303,7 @@ describe('URL validation', () => {
 });
 
 describe('demo mode, expiry and whitelist', () => {
-  test('demo mode off rejects guests while allowing whitelisted domains with the public default expiry', async () => {
+  test('demo mode off rejects guests while allowing whitelisted domains to be permanent', async () => {
     const env = makeEnv({ DEMO_MODE: 'false', WHITE_LIST: '["example.com"]' });
     let response = await postJson(env, { url: 'https://other.test/' });
     assert.equal(response.status, 403);
@@ -293,26 +312,33 @@ describe('demo mode, expiry and whitelist', () => {
     response = await postJson(env, { url: 'https://example.com/path' });
     assert.equal(response.status, 200);
     let body = await readJson(response);
-    assert.equal(body.expiresAt - body.createdAt, 259200000);
-    assert.equal(env.LINKS.puts.at(-1).options.expirationTtl, 259200);
-    assert.equal(JSON.parse(env.LINKS.puts.at(-1).value).owner, 'guest');
+    assert.equal(body.expiresAt, null);
+    assert.deepEqual(env.LINKS.puts.at(-1).options, {});
+    let record = JSON.parse(env.LINKS.puts.at(-1).value);
+    assert.equal(record.owner, 'guest');
+    assert.equal(record.permanentReason, 'whitelist');
 
     response = await postJson(env, { url: 'https://docs.example.com/path' });
     assert.equal(response.status, 200);
     body = await readJson(response);
-    assert.equal(body.expiresAt - body.createdAt, 259200000);
+    assert.equal(body.expiresAt, null);
+    record = JSON.parse(env.LINKS.puts.at(-1).value);
+    assert.equal(record.permanentReason, 'whitelist');
 
     response = await postJson(env, { url: 'https://notexample.com/path' });
     assert.equal(response.status, 403);
   });
 
-  test('whitelisted public links no longer bypass the default expiry', async () => {
+  test('whitelisted targets and subdomains are permanent in demo mode', async () => {
     const env = makeEnv({ WHITE_LIST: '["gw124.com"]' });
-    const response = await postJson(env, { url: 'https://icons.gw124.com/icon/Coin' });
-    assert.equal(response.status, 200);
-    const body = await readJson(response);
-    assert.equal(body.expiresAt - body.createdAt, 259200000);
-    assert.equal(env.LINKS.puts.at(-1).options.expirationTtl, 259200);
+    for (const url of ['https://gw124.com/', 'https://icons.gw124.com/icon/Coin']) {
+      const response = await postJson(env, { url });
+      assert.equal(response.status, 200);
+      const body = await readJson(response);
+      assert.equal(body.expiresAt, null);
+      assert.deepEqual(env.LINKS.puts.at(-1).options, {});
+      assert.equal(JSON.parse(env.LINKS.puts.at(-1).value).permanentReason, 'whitelist');
+    }
   });
 
   test('expirationTtl is clamped to KV minimum of 60 seconds but exact expiry is still enforced', async () => {
@@ -564,6 +590,197 @@ describe('admin features', () => {
       const response = await postJson(env, { url: 'https://example.com/' + key, key, password: ADMIN_PASSWORD });
       assert.equal(response.status, 200, key);
     }
+  });
+});
+
+describe('admin login and cloud domain rules', () => {
+  const adminHeaders = { Authorization: `Bearer ${ADMIN_PASSWORD}` };
+  const saveRules = (env, body, headers = adminHeaders) => postJson(env, body, headers, '/api/admin/settings');
+
+  test('admin login validates password and reports disabled admin clearly', async () => {
+    const env = makeEnv();
+    let response = await postJson(env, {}, {}, '/api/admin/login');
+    assert.equal(response.status, 401);
+    assert.equal((await readJson(response)).code, 'INVALID_PASSWORD');
+
+    response = await postJson(env, { password: 'wrong' }, {}, '/api/admin/login');
+    assert.equal(response.status, 401);
+    assert.equal((await readJson(response)).code, 'INVALID_PASSWORD');
+
+    response = await postJson(env, { password: ADMIN_PASSWORD }, {}, '/api/admin/login');
+    assert.equal(response.status, 200);
+    assert.deepEqual(await readJson(response), { ok: true, admin: true });
+
+    response = await postJson(makeEnv({ PASSWORD: undefined }), { password: ADMIN_PASSWORD }, {}, '/api/admin/login');
+    assert.equal(response.status, 403);
+    assert.equal((await readJson(response)).code, 'ADMIN_DISABLED');
+  });
+
+  test('admin settings require a valid bearer credential and disclose nothing otherwise', async () => {
+    const env = makeEnv({ WHITE_LIST: '["Seed.TEST","*.docs.seed.test"]', BLOCKED_HOSTS: '["bad.seed"]' });
+    let response = await call(env, '/api/admin/settings');
+    assert.equal(response.status, 401);
+    assert.equal((await readJson(response)).code, 'INVALID_PASSWORD');
+
+    response = await call(env, '/api/admin/settings', { headers: { Authorization: 'Bearer wrong' } });
+    assert.equal(response.status, 401);
+    assert.equal((await readJson(response)).code, 'INVALID_PASSWORD');
+
+    response = await call(env, '/api/admin/settings', { headers: adminHeaders });
+    assert.equal(response.status, 200);
+    const body = await readJson(response);
+    assert.deepEqual(body.whitelist, ['seed.test', 'docs.seed.test']);
+    assert.deepEqual(body.blacklist, ['bad.seed']);
+    assert.equal(body.persisted, false);
+  });
+
+  test('saved whitelist and blacklist override env seeds and take effect immediately', async () => {
+    const env = makeEnv({ WHITE_LIST: '["seed.test"]', BLOCKED_HOSTS: '["old-blocked.test"]' });
+    let response = await saveRules(env, {
+      whitelist: ['seed.test', 'HTTPS://Docs.Example.COM/path', '*.go.example.com'],
+      blacklist: ['spam.test'],
+    });
+    assert.equal(response.status, 200);
+    let saved = await readJson(response);
+    assert.deepEqual(saved.whitelist, ['seed.test', 'docs.example.com', 'go.example.com']);
+    assert.deepEqual(saved.blacklist, ['spam.test']);
+    assert.deepEqual(saved.removedWhitelist, []);
+    assert.deepEqual(saved.addedBlacklist, ['spam.test']);
+    assert.equal(saved.deletedRecords, 0);
+
+    const info = await readJson(await call(env, '/api/admin/settings', { headers: adminHeaders }));
+    assert.deepEqual(info.whitelist, saved.whitelist);
+    assert.deepEqual(info.blacklist, ['spam.test']);
+    assert.equal(info.persisted, true);
+    assert.equal(env.LINKS.puts.filter((entry) => entry.key === '__020_settings_v1__').length, 1);
+
+    for (const url of ['https://go.example.com/a', 'https://deep.go.example.com/b', 'https://seed.test/c']) {
+      response = await postJson(env, { url });
+      assert.equal(response.status, 200, url);
+      const body = await readJson(response);
+      assert.equal(body.expiresAt, null, url);
+      const put = env.LINKS.puts.at(-1);
+      assert.deepEqual(put.options, {});
+      assert.equal(JSON.parse(put.value).permanentReason, 'whitelist');
+    }
+
+    for (const url of ['https://spam.test/a', 'https://deep.spam.test/b']) {
+      response = await postJson(env, { url });
+      assert.equal(response.status, 400, url);
+      assert.equal((await readJson(response)).code, 'BLOCKED_HOST');
+    }
+
+    response = await postJson(env, { url: 'https://ordinary.test/page' });
+    let body = await readJson(response);
+    assert.equal(body.expiresAt - body.createdAt, 259200000);
+    assert.equal(JSON.parse(env.LINKS.puts.at(-1).value).permanentReason, undefined);
+  });
+
+  test('domain rule validation rejects malformed input, overlap and oversized lists without overwriting', async () => {
+    const env = makeEnv();
+    const good = await saveRules(env, { whitelist: ['keep.test'], blacklist: ['bad.test'] });
+    assert.equal(good.status, 200);
+
+    let response = await saveRules(env, { whitelist: ['both.test'], blacklist: ['both.test'] });
+    assert.equal(response.status, 400);
+    assert.equal((await readJson(response)).code, 'DOMAIN_RULE_CONFLICT');
+
+    for (const domain of ['not a domain', 'http://', '', '*.', 'a'.repeat(64) + '.test']) {
+      response = await saveRules(env, { whitelist: [domain], blacklist: [] });
+      assert.equal(response.status, 400, domain);
+      assert.equal((await readJson(response)).code, 'INVALID_DOMAIN', domain);
+    }
+
+    response = await saveRules(env, { whitelist: 'keep.test', blacklist: [] });
+    assert.equal(response.status, 400);
+    assert.equal((await readJson(response)).code, 'INVALID_DOMAIN_LIST');
+
+    response = await saveRules(env, { whitelist: Array.from({ length: 201 }, (_, index) => `d${index}.test`), blacklist: [] });
+    assert.equal(response.status, 400);
+    assert.equal((await readJson(response)).code, 'TOO_MANY_DOMAINS');
+
+    const current = await readJson(await call(env, '/api/admin/settings', { headers: adminHeaders }));
+    assert.deepEqual(current.whitelist, ['keep.test']);
+    assert.deepEqual(current.blacklist, ['bad.test']);
+  });
+
+  test('removing a whitelist domain immediately deletes all existing links to it and its subdomains', async () => {
+    const env = makeEnv();
+    let response = await saveRules(env, { whitelist: ['keep.test', 'drop.test'], blacklist: ['blocked.test'] });
+    assert.equal(response.status, 200);
+
+    const created = {};
+    for (const [name, url] of Object.entries({
+      drop: 'https://drop.test/a',
+      sub: 'https://sub.drop.test/b',
+      keep: 'https://keep.test/keep',
+      normal: 'https://normal.test/n',
+      lookalike: 'https://notdrop.test/x',
+    })) {
+      response = await postJson(env, { url });
+      assert.equal(response.status, 200, name);
+      created[name] = (await readJson(response)).alias;
+    }
+    response = await postJson(env, { url: 'https://drop.test/admin', key: 'drop-admin', password: ADMIN_PASSWORD });
+    assert.equal(response.status, 200);
+    created.admin = (await readJson(response)).alias;
+    assert.equal(env.LINKS.store.get('drop-admin').value.includes('"permanentReason":"whitelist"'), true);
+
+    response = await saveRules(env, { whitelist: ['keep.test'], blacklist: ['blocked.test'] });
+    assert.equal(response.status, 200);
+    const saved = await readJson(response);
+    assert.deepEqual(saved.removedWhitelist, ['drop.test']);
+    assert.deepEqual(saved.addedBlacklist, []);
+    assert.equal(saved.deletedRecords, 3);
+    assert.equal(saved.cleanupPending, 0);
+
+    for (const name of ['drop', 'sub', 'admin']) {
+      assert.equal(env.LINKS.store.has(created[name]), false, name);
+      assert.equal((await call(env, '/' + created[name])).status, 404, name);
+    }
+    for (const name of ['keep', 'normal', 'lookalike']) {
+      assert.equal(env.LINKS.store.has(created[name]), true, name);
+      assert.equal((await call(env, '/' + created[name])).status, 302, name);
+    }
+  });
+
+  test('adding a domain to the blacklist removes its existing links and blocks redirects', async () => {
+    const env = makeEnv();
+    await saveRules(env, { whitelist: [], blacklist: [] });
+    let response = await postJson(env, { url: 'https://later-blocked.test/a' });
+    const alias = (await readJson(response)).alias;
+    assert.equal((await call(env, '/' + alias)).status, 302);
+
+    response = await saveRules(env, { whitelist: [], blacklist: ['later-blocked.test'] });
+    assert.equal(response.status, 200);
+    const saved = await readJson(response);
+    assert.deepEqual(saved.addedBlacklist, ['later-blocked.test']);
+    assert.equal(saved.deletedRecords, 1);
+    assert.equal(env.LINKS.store.has(alias), false);
+    assert.equal((await call(env, '/' + alias)).status, 404);
+    response = await postJson(env, { url: 'https://later-blocked.test/new' });
+    assert.equal(response.status, 400);
+    assert.equal((await readJson(response)).code, 'BLOCKED_HOST');
+  });
+
+  test('redirects fail closed immediately when KV list missed a removed whitelist record', async () => {
+    const env = makeEnv();
+    await saveRules(env, { whitelist: ['vanish.test'], blacklist: [] });
+    let response = await postJson(env, { url: 'https://vanish.test/a' });
+    const alias = (await readJson(response)).alias;
+    env.LINKS.list = async () => ({ keys: [], list_complete: true });
+    response = await saveRules(env, { whitelist: [], blacklist: [] });
+    assert.equal(response.status, 200);
+    assert.equal((await readJson(response)).deletedRecords, 0);
+    assert.equal(env.LINKS.store.has(alias), true);
+    response = await call(env, '/' + alias);
+    assert.equal(response.status, 404);
+    assert.ok(env.LINKS.deleted.includes(alias));
+
+    // 2.3.0 留下的无标记访客永久记录同样在名单移除后立即失效。
+    env.LINKS.seed('old-public', JSON.stringify({ v: 2, url: 'https://vanish.test/old', createdAt: Date.now(), owner: 'guest', expiresAt: null }));
+    assert.equal((await call(env, '/old-public')).status, 404);
+    assert.ok(env.LINKS.deleted.includes('old-public'));
   });
 });
 

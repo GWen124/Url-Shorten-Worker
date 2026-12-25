@@ -28,8 +28,7 @@
     advancedBadge: $('advancedBadge'),
     aliasInput: $('aliasInput'),
     shortPrefix: $('shortPrefix'),
-    passwordInput: $('passwordInput'),
-    passwordToggle: $('passwordToggle'),
+    publicDefaultLabel: $('publicDefaultLabel'),
     publicExpirySelect: $('publicExpirySelect'),
     expirySelect: $('expirySelect'),
     overwriteToggle: $('overwriteToggle'),
@@ -61,6 +60,29 @@
     themeColorMeta: document.querySelector('meta[name="theme-color"]'),
     themeMenu: $('themeMenu'),
     themeOptions: Array.from(document.querySelectorAll('[data-theme-option]')),
+    adminEntryBtn: $('adminEntryBtn'),
+    adminEntryLabel: $('adminEntryLabel'),
+    adminLoginDialog: $('adminLoginDialog'),
+    adminLoginForm: $('adminLoginForm'),
+    adminPasswordInput: $('adminPasswordInput'),
+    adminPasswordToggle: $('adminPasswordToggle'),
+    adminLoginError: $('adminLoginError'),
+    adminLoginSubmit: $('adminLoginSubmit'),
+    adminLoginClose: $('adminLoginClose'),
+    adminLoginCancel: $('adminLoginCancel'),
+    adminConsoleDialog: $('adminConsoleDialog'),
+    adminConsoleClose: $('adminConsoleClose'),
+    adminLogoutBtn: $('adminLogoutBtn'),
+    whitelistForm: $('whitelistForm'),
+    whitelistInput: $('whitelistInput'),
+    whitelistAddBtn: $('whitelistAddBtn'),
+    whitelistList: $('whitelistList'),
+    whitelistEmpty: $('whitelistEmpty'),
+    blacklistForm: $('blacklistForm'),
+    blacklistInput: $('blacklistInput'),
+    blacklistAddBtn: $('blacklistAddBtn'),
+    blacklistList: $('blacklistList'),
+    blacklistEmpty: $('blacklistEmpty'),
   };
 
   const state = {
@@ -73,6 +95,10 @@
     loading: false,
     maxUrlLength: DEFAULT_MAX_URL_LENGTH,
     publicDefaultExpiry: '259200',
+    adminCredential: null,
+    adminRules: { whitelist: [], blacklist: [] },
+    adminRulesBusy: false,
+    adminRulesLoading: false,
   };
 
   let copyResetTimer = 0;
@@ -379,11 +405,11 @@
   }
 
   function syncExpiryControls() {
-    const hasPassword = el.passwordInput.value.length > 0;
+    const authenticated = Boolean(state.adminCredential);
     const hasAlias = el.aliasInput.value.trim().length > 0;
-    // 两类有效期都必须先填写管理密码才能修改；填写自定义后缀后只使用下方的后缀有效期。
-    const publicDisabled = !hasPassword || hasAlias;
-    const customDisabled = !hasPassword || !hasAlias;
+    // 登录后才允许调整：无后缀时调整本条随机短链，有后缀时只使用自定义后缀有效期。
+    const publicDisabled = !authenticated || hasAlias;
+    const customDisabled = !authenticated || !hasAlias;
     el.publicExpirySelect.disabled = publicDisabled;
     el.publicExpirySelect.closest('.select-wrap').classList.toggle('is-disabled', publicDisabled);
     el.expirySelect.disabled = customDisabled;
@@ -392,18 +418,24 @@
 
   function syncAdvancedBadge() {
     syncExpiryControls();
+    const authenticated = Boolean(state.adminCredential);
     const hasAlias = el.aliasInput.value.trim().length > 0;
-    const isCustomized = Boolean(hasAlias || el.passwordInput.value || el.overwriteToggle.checked || (hasAlias && el.expirySelect.value !== '0'));
+    const isCustomized = authenticated && Boolean(
+      hasAlias ||
+      el.overwriteToggle.checked ||
+      (hasAlias ? el.expirySelect.value !== '0' : el.publicExpirySelect.value !== state.publicDefaultExpiry)
+    );
     el.advancedBadge.hidden = !isCustomized;
   }
 
   function setAdvanced(open) {
-    el.advancedPanel.hidden = !open;
-    el.advancedToggle.setAttribute('aria-expanded', open ? 'true' : 'false');
+    const expanded = Boolean(state.adminCredential) && open;
+    el.advancedPanel.hidden = !expanded;
+    el.advancedToggle.setAttribute('aria-expanded', expanded ? 'true' : 'false');
   }
 
   function openAdvanced() {
-    if (el.advancedPanel.hidden) setAdvanced(true);
+    if (state.adminCredential && el.advancedPanel.hidden) setAdvanced(true);
   }
 
   function setLoading(loading) {
@@ -764,16 +796,16 @@
     }
 
     const payload = { url: raw };
-    const password = el.passwordInput.value;
+    const authenticated = Boolean(state.adminCredential);
     const alias = el.aliasInput.value.trim();
-    if (password) payload.password = password;
-    if (alias) {
-      // 自定义后缀：默认永久，也可选择其他有效期；后端会先校验管理密码。
+    if (authenticated) payload.password = state.adminCredential;
+    if (authenticated && alias) {
+      // 自定义后缀：默认永久，也可选择其他有效期；后端会先校验管理员凭证。
       payload.key = alias;
-      if (password) payload.expiresIn = Number(el.expirySelect.value) || 0;
+      payload.expiresIn = Number(el.expirySelect.value) || 0;
       if (el.overwriteToggle.checked) payload.overwrite = true;
-    } else if (password && el.publicExpirySelect.value !== state.publicDefaultExpiry) {
-      // 管理员未填写自定义后缀时，可覆盖本条公众短链的默认有效期；显式传 0 表示改为永久。
+    } else if (authenticated && el.publicExpirySelect.value !== state.publicDefaultExpiry) {
+      // 管理员未填写自定义后缀时，可覆盖本条随机短链的默认有效期；显式传 0 表示改为永久。
       payload.expiresIn = Number(el.publicExpirySelect.value) || 0;
     }
 
@@ -809,8 +841,9 @@
     } catch (error) {
       const message = error && error.isApiError ? error.message : '网络开小差了，请稍后再试。';
       if (error && (error.code === 'ADMIN_REQUIRED' || error.code === 'INVALID_PASSWORD' || error.code === 'ADMIN_DISABLED')) {
-        openAdvanced();
-        if (error.code === 'INVALID_PASSWORD' || error.code === 'ADMIN_REQUIRED') el.passwordInput.focus();
+        const sessionMessage = error.code === 'ADMIN_DISABLED' ? error.message : '管理员登录已失效，请重新登录。';
+        endAdminSession();
+        openAdminLogin(sessionMessage);
       }
       if (error && error.code === 'ALIAS_TAKEN') {
         openAdvanced();
@@ -851,6 +884,320 @@
     showToast('已清空本地记录，已生成的短链不受影响。');
   }
 
+  /* ---------- admin session & cloud domain rules ---------- */
+
+  function dialogIsOpen(dialog) {
+    return Boolean(dialog && (dialog.open || dialog.hasAttribute('open')));
+  }
+
+  function syncDialogLock() {
+    const open = dialogIsOpen(el.qrDialog) || dialogIsOpen(el.adminLoginDialog) || dialogIsOpen(el.adminConsoleDialog);
+    document.body.classList.toggle('dialog-open', open);
+  }
+
+  function openDialog(dialog) {
+    if (dialogIsOpen(dialog)) return;
+    if (typeof dialog.showModal === 'function') {
+      try {
+        dialog.showModal();
+      } catch (error) {
+        dialog.setAttribute('open', '');
+      }
+    } else {
+      dialog.setAttribute('open', '');
+    }
+    syncDialogLock();
+  }
+
+  function closeDialog(dialog) {
+    if (!dialogIsOpen(dialog)) return;
+    if (typeof dialog.close === 'function') dialog.close();
+    else dialog.removeAttribute('open');
+    syncDialogLock();
+  }
+
+  function showAdminLoginError(message) {
+    el.adminLoginError.textContent = message || '';
+    el.adminLoginError.hidden = !message;
+  }
+
+  function resetAdminPasswordVisibility() {
+    el.adminPasswordInput.type = 'password';
+    el.adminPasswordToggle.closest('.password-field').classList.remove('is-visible');
+    el.adminPasswordToggle.setAttribute('aria-label', '显示密码');
+    el.adminPasswordToggle.title = '显示或隐藏密码';
+  }
+
+  function applyAdminSessionUI() {
+    const authenticated = Boolean(state.adminCredential);
+    el.adminEntryBtn.classList.toggle('is-authenticated', authenticated);
+    el.adminEntryBtn.setAttribute('aria-label', authenticated ? '打开管理后台' : '管理员登录');
+    el.adminEntryBtn.title = authenticated ? '打开管理后台' : '管理员登录';
+    safeText(el.adminEntryLabel, authenticated ? '管理后台' : '管理员登录');
+    el.advancedToggle.hidden = !authenticated;
+    if (!authenticated) {
+      setAdvanced(false);
+      el.aliasInput.value = '';
+      el.overwriteToggle.checked = false;
+      el.expirySelect.value = '0';
+      el.publicExpirySelect.value = state.publicDefaultExpiry;
+    }
+    syncAdvancedBadge();
+  }
+
+  function renderRuleList(kind, domains) {
+    const whitelist = kind === 'whitelist';
+    const list = whitelist ? el.whitelistList : el.blacklistList;
+    const empty = whitelist ? el.whitelistEmpty : el.blacklistEmpty;
+    list.replaceChildren();
+    if (state.adminRulesLoading) {
+      empty.hidden = false;
+      empty.textContent = '正在读取云端名单…';
+      return;
+    }
+    domains.forEach(function (domain) {
+      const item = document.createElement('li');
+      item.className = 'rule-item';
+      const text = document.createElement('span');
+      text.className = 'rule-domain';
+      text.textContent = domain;
+      const remove = document.createElement('button');
+      remove.type = 'button';
+      remove.className = 'rule-remove';
+      remove.textContent = '×';
+      remove.title = '从' + (whitelist ? '白名单' : '黑名单') + '移除 ' + domain;
+      remove.setAttribute('aria-label', '从' + (whitelist ? '白名单' : '黑名单') + '移除 ' + domain);
+      remove.disabled = state.adminRulesBusy;
+      remove.addEventListener('click', function () {
+        onRuleRemove(kind, domain);
+      });
+      item.appendChild(text);
+      item.appendChild(remove);
+      list.appendChild(item);
+    });
+    empty.hidden = domains.length > 0;
+    empty.textContent = whitelist ? '暂无白名单域名' : '暂无黑名单域名';
+  }
+
+  function renderAdminRules() {
+    renderRuleList('whitelist', state.adminRules.whitelist);
+    renderRuleList('blacklist', state.adminRules.blacklist);
+  }
+
+  function setAdminRulesBusy(busy) {
+    state.adminRulesBusy = busy;
+    el.whitelistInput.disabled = busy;
+    el.blacklistInput.disabled = busy;
+    el.whitelistAddBtn.disabled = busy;
+    el.blacklistAddBtn.disabled = busy;
+    renderAdminRules();
+  }
+
+  function endAdminSession() {
+    state.adminCredential = null;
+    state.adminRules = { whitelist: [], blacklist: [] };
+    state.adminRulesBusy = false;
+    state.adminRulesLoading = false;
+    el.adminPasswordInput.value = '';
+    showAdminLoginError('');
+    resetAdminPasswordVisibility();
+    if (dialogIsOpen(el.adminConsoleDialog)) closeDialog(el.adminConsoleDialog);
+    applyAdminSessionUI();
+    renderAdminRules();
+  }
+
+  function openAdminLogin(message) {
+    if (state.adminCredential) {
+      openAdminConsole();
+      return;
+    }
+    el.adminPasswordInput.value = '';
+    resetAdminPasswordVisibility();
+    showAdminLoginError(message || '');
+    openDialog(el.adminLoginDialog);
+    window.requestAnimationFrame(function () {
+      el.adminPasswordInput.focus();
+    });
+  }
+
+  async function adminFetch(path, options) {
+    const settings = options || {};
+    const headers = { Accept: 'application/json' };
+    if (settings.body) headers['Content-Type'] = 'application/json';
+    if (state.adminCredential) headers.Authorization = 'Bearer ' + state.adminCredential;
+    let response;
+    try {
+      response = await fetch(path, { method: settings.method || 'GET', headers: headers, body: settings.body });
+    } catch (networkError) {
+      const error = new Error('网络连接失败，请检查网络后重试。');
+      error.isApiError = true;
+      error.code = 'NETWORK_ERROR';
+      throw error;
+    }
+    let data = null;
+    try {
+      data = await response.json();
+    } catch (parseError) {
+      data = null;
+    }
+    if (!response.ok || !data || data.ok !== true) {
+      const error = new Error((data && data.error) || '请求失败（' + response.status + '），请稍后再试。');
+      error.isApiError = true;
+      error.code = data && data.code ? data.code : 'HTTP_' + response.status;
+      error.status = response.status;
+      throw error;
+    }
+    return data;
+  }
+
+  function isAdminAuthError(error) {
+    return Boolean(error && (error.code === 'INVALID_PASSWORD' || error.code === 'ADMIN_REQUIRED' || error.code === 'ADMIN_DISABLED'));
+  }
+
+  function expireAdminSession(message) {
+    endAdminSession();
+    openAdminLogin(message || '管理员登录已失效，请重新登录。');
+  }
+
+  async function onAdminLoginSubmit(event) {
+    event.preventDefault();
+    if (el.adminLoginSubmit.disabled) return;
+    const password = el.adminPasswordInput.value;
+    if (!password) {
+      showAdminLoginError('请输入管理员密码。');
+      el.adminPasswordInput.focus();
+      return;
+    }
+    el.adminLoginSubmit.disabled = true;
+    el.adminLoginSubmit.textContent = '验证中…';
+    showAdminLoginError('');
+    try {
+      await adminFetch('/api/admin/login', { method: 'POST', body: JSON.stringify({ password: password }) });
+      state.adminCredential = password;
+      el.adminPasswordInput.value = '';
+      resetAdminPasswordVisibility();
+      showAdminLoginError('');
+      closeDialog(el.adminLoginDialog);
+      applyAdminSessionUI();
+      showToast('管理员登录成功。');
+      openAdminConsole();
+    } catch (error) {
+      if (error && error.code === 'ADMIN_DISABLED') {
+        showAdminLoginError(error.message || '当前站点未启用管理员功能。');
+      } else {
+        showAdminLoginError(error && error.message ? error.message : '登录失败，请稍后再试。');
+      }
+    } finally {
+      el.adminLoginSubmit.disabled = false;
+      el.adminLoginSubmit.textContent = '进入后台';
+    }
+  }
+
+  async function loadAdminRules() {
+    state.adminRulesLoading = true;
+    setAdminRulesBusy(true);
+    try {
+      const data = await adminFetch('/api/admin/settings');
+      state.adminRules = {
+        whitelist: Array.isArray(data.whitelist) ? data.whitelist : [],
+        blacklist: Array.isArray(data.blacklist) ? data.blacklist : [],
+      };
+    } catch (error) {
+      if (isAdminAuthError(error)) {
+        state.adminRulesLoading = false;
+        expireAdminSession(error.message);
+        return;
+      }
+      showToast(error && error.message ? error.message : '读取域名名单失败。', 'error');
+    } finally {
+      state.adminRulesLoading = false;
+      if (state.adminCredential) setAdminRulesBusy(false);
+    }
+  }
+
+  async function openAdminConsole() {
+    if (!state.adminCredential) {
+      openAdminLogin();
+      return;
+    }
+    openDialog(el.adminConsoleDialog);
+    await loadAdminRules();
+  }
+
+  function logoutAdmin(notify) {
+    endAdminSession();
+    if (notify) showToast('已退出管理员登录。');
+  }
+
+  async function persistAdminRules(nextWhitelist, nextBlacklist) {
+    if (state.adminRulesBusy || !state.adminCredential) return false;
+    setAdminRulesBusy(true);
+    try {
+      const data = await adminFetch('/api/admin/settings', {
+        method: 'POST',
+        body: JSON.stringify({ whitelist: nextWhitelist, blacklist: nextBlacklist }),
+      });
+      state.adminRules = {
+        whitelist: Array.isArray(data.whitelist) ? data.whitelist : [],
+        blacklist: Array.isArray(data.blacklist) ? data.blacklist : [],
+      };
+      let message = '域名规则已保存。';
+      if (Array.isArray(data.removedWhitelist) && data.removedWhitelist.length > 0) {
+        message = data.deletedRecords > 0
+          ? '已移出白名单，并立即删除 ' + data.deletedRecords + ' 条相关短链。'
+          : '已移出白名单，该域名下没有需要清除的旧短链。';
+      } else if (Array.isArray(data.addedBlacklist) && data.addedBlacklist.length > 0) {
+        message = data.deletedRecords > 0
+          ? '已加入黑名单，并立即清除 ' + data.deletedRecords + ' 条已有短链。'
+          : '已加入黑名单，该域名及其子域名现在禁止创建短链。';
+      } else if (data.deletedRecords > 0) {
+        message = '域名规则已保存，并立即删除 ' + data.deletedRecords + ' 条相关短链。';
+      }
+      showToast(message);
+      return true;
+    } catch (error) {
+      if (isAdminAuthError(error)) {
+        expireAdminSession(error.code === 'ADMIN_DISABLED' ? error.message : '管理员登录已失效，请重新登录。');
+      } else {
+        showToast(error && error.message ? error.message : '保存域名规则失败。', 'error');
+      }
+      return false;
+    } finally {
+      if (state.adminCredential) setAdminRulesBusy(false);
+    }
+  }
+
+  async function onRuleAdd(kind, event) {
+    event.preventDefault();
+    if (state.adminRulesBusy || !state.adminCredential) return;
+    const whitelist = kind === 'whitelist';
+    const input = whitelist ? el.whitelistInput : el.blacklistInput;
+    const domain = input.value.trim();
+    if (!domain) {
+      showToast('请输入要加入' + (whitelist ? '白名单' : '黑名单') + '的域名。', 'error');
+      input.focus();
+      return;
+    }
+    const nextWhitelist = state.adminRules.whitelist.slice();
+    const nextBlacklist = state.adminRules.blacklist.slice();
+    const target = whitelist ? nextWhitelist : nextBlacklist;
+    if (!target.includes(domain.toLowerCase())) target.push(domain);
+    const saved = await persistAdminRules(nextWhitelist, nextBlacklist);
+    if (saved) input.value = '';
+  }
+
+  async function onRuleRemove(kind, domain) {
+    if (state.adminRulesBusy || !state.adminCredential) return;
+    const whitelist = kind === 'whitelist';
+    const nextWhitelist = whitelist
+      ? state.adminRules.whitelist.filter(function (item) { return item !== domain; })
+      : state.adminRules.whitelist.slice();
+    const nextBlacklist = whitelist
+      ? state.adminRules.blacklist.slice()
+      : state.adminRules.blacklist.filter(function (item) { return item !== domain; });
+    await persistAdminRules(nextWhitelist, nextBlacklist);
+  }
+
   /* ---------- startup ---------- */
 
   async function loadInfo() {
@@ -882,6 +1229,7 @@
         defaultOption.textContent = defaultLabel + '（默认）';
         el.publicExpirySelect.value = defaultValue;
         state.publicDefaultExpiry = defaultValue;
+        safeText(el.publicDefaultLabel, defaultLabel);
       }
       if (info.demoMode) {
         el.statusText.textContent = '演示模式 · 即刻可用';
@@ -896,7 +1244,7 @@
         el.noticeBar.hidden = true;
       }
       if (info.adminEnabled === false) {
-        el.adminNote.textContent = '当前站点未配置管理密码，自定义后缀与有效期调整暂不可用；公众短链仍使用默认有效期。';
+        el.adminNote.textContent = '当前站点未启用管理员登录，自定义后缀与逐条有效期暂不可用。';
         el.adminNote.classList.add('is-warning');
       }
     } catch (error) {
@@ -919,16 +1267,59 @@
       const expanded = el.advancedToggle.getAttribute('aria-expanded') === 'true';
       setAdvanced(!expanded);
     });
-    el.passwordToggle.addEventListener('click', function () {
-      const visible = el.passwordInput.type === 'text';
-      el.passwordInput.type = visible ? 'password' : 'text';
-      el.passwordToggle.closest('.password-field').classList.toggle('is-visible', !visible);
-      el.passwordToggle.setAttribute('aria-label', visible ? '显示密码' : '隐藏密码');
-    });
     el.aliasInput.addEventListener('input', syncAdvancedBadge);
-    el.passwordInput.addEventListener('input', syncAdvancedBadge);
+    el.publicExpirySelect.addEventListener('change', syncAdvancedBadge);
     el.expirySelect.addEventListener('change', syncAdvancedBadge);
     el.overwriteToggle.addEventListener('change', syncAdvancedBadge);
+
+    el.adminEntryBtn.addEventListener('click', function () {
+      if (state.adminCredential) openAdminConsole();
+      else openAdminLogin();
+    });
+    el.adminLoginForm.addEventListener('submit', onAdminLoginSubmit);
+    el.adminPasswordInput.addEventListener('input', function () {
+      showAdminLoginError('');
+    });
+    el.adminPasswordToggle.addEventListener('click', function () {
+      const visible = el.adminPasswordInput.type === 'text';
+      el.adminPasswordInput.type = visible ? 'password' : 'text';
+      el.adminPasswordToggle.closest('.password-field').classList.toggle('is-visible', !visible);
+      el.adminPasswordToggle.setAttribute('aria-label', visible ? '显示密码' : '隐藏密码');
+      el.adminPasswordToggle.title = visible ? '显示密码' : '隐藏密码';
+    });
+    el.adminLoginClose.addEventListener('click', function () {
+      closeDialog(el.adminLoginDialog);
+    });
+    el.adminLoginCancel.addEventListener('click', function () {
+      closeDialog(el.adminLoginDialog);
+    });
+    el.adminLoginDialog.addEventListener('close', function () {
+      if (!state.adminCredential) {
+        el.adminPasswordInput.value = '';
+        resetAdminPasswordVisibility();
+        showAdminLoginError('');
+      }
+      syncDialogLock();
+    });
+    el.adminLoginDialog.addEventListener('click', function (event) {
+      if (event.target === el.adminLoginDialog) closeDialog(el.adminLoginDialog);
+    });
+    el.adminConsoleClose.addEventListener('click', function () {
+      closeDialog(el.adminConsoleDialog);
+    });
+    el.adminConsoleDialog.addEventListener('close', syncDialogLock);
+    el.adminConsoleDialog.addEventListener('click', function (event) {
+      if (event.target === el.adminConsoleDialog) closeDialog(el.adminConsoleDialog);
+    });
+    el.adminLogoutBtn.addEventListener('click', function () {
+      logoutAdmin(true);
+    });
+    el.whitelistForm.addEventListener('submit', function (event) {
+      onRuleAdd('whitelist', event);
+    });
+    el.blacklistForm.addEventListener('submit', function (event) {
+      onRuleAdd('blacklist', event);
+    });
 
     el.shortenForm.addEventListener('submit', onSubmit);
     el.copyBtn.addEventListener('click', onCopyResult);
@@ -938,9 +1329,7 @@
     el.clearHistoryBtn.addEventListener('click', onClearHistory);
 
     el.qrClose.addEventListener('click', closeQr);
-    el.qrDialog.addEventListener('close', function () {
-      document.body.classList.remove('dialog-open');
-    });
+    el.qrDialog.addEventListener('close', syncDialogLock);
     el.qrDialog.addEventListener('click', function (event) {
       if (event.target === el.qrDialog) closeQr();
     });
@@ -960,7 +1349,7 @@
     renderHistory();
     bindEvents();
     syncClearButton();
-    syncAdvancedBadge();
+    applyAdminSessionUI();
     loadInfo();
   }
 

@@ -23,6 +23,16 @@ function createMemoryKv() {
     async delete(key) {
       store.delete(String(key));
     },
+    async list(options = {}) {
+      const prefix = options.prefix || '';
+      const limit = Number(options.limit) > 0 ? Number(options.limit) : 1000;
+      const names = [...store.keys()].filter((name) => name.startsWith(prefix)).sort();
+      const start = options.cursor ? Number(options.cursor) : 0;
+      const page = names.slice(start, start + limit);
+      const next = start + page.length;
+      const complete = next >= names.length;
+      return { keys: page.map((name) => ({ name })), list_complete: complete, ...(complete ? {} : { cursor: String(next) }) };
+    },
   };
 }
 

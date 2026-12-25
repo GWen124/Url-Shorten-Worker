@@ -11,6 +11,8 @@
 
 - [创建短链 `POST /api/shorten`](#创建短链)
 - [旧版入口 `POST /`](#旧版入口)
+- [管理员登录 `POST /api/admin/login`](#管理员登录)
+- [域名规则设置 `GET/POST /api/admin/settings`](#域名规则设置)
 - [运行时信息 `GET /api/info`](#运行时信息)
 - [健康检查 `GET /api/health`](#健康检查)
 - [访问短链 `GET /:key`](#访问短链)
@@ -32,12 +34,12 @@ Content-Type: application/json
 | --- | --- | --- | --- |
 | `url` | string | 是 | 目标网址，必须以 `http://` 或 `https://` 开头。会去除首尾空白并用 `URL` 规范化；不能包含用户名/密码，不能指向当前短链站点自身。长度上限由 `MAX_URL_LENGTH` 控制，默认 4096 |
 | `key` | string | 否 | 自定义后缀，仅管理员可用。会去除空白并转小写，需为 2–32 位小写字母、数字、`-` 或 `_`，且以字母或数字开头。`alias` 可作为同义词；留空则随机生成 |
-| `expiresIn` | number \| string | 否 | 仅管理员可用。有效期秒数，非零时至少 60 秒、最多 10 年（315360000 秒）。指定 `key` 时：省略或 `0` 表示自定义后缀永久有效；传非零秒数则按该值过期。未指定 `key` 时：省略表示继续使用公众默认有效期（`SHORTEN_TIMEOUT`，默认 3 天）；传非零秒数可覆盖本条随机短链的有效期；显式传 `0` 表示改为永久。访客传非零值仍返回 403 |
+| `expiresIn` | number \| string | 否 | 仅管理员可用。有效期秒数，非零时至少 60 秒、最多 10 年（315360000 秒）。指定 `key` 时：省略或 `0` 表示自定义后缀永久有效；传非零秒数则按该值过期。未指定 `key` 时：省略表示继续使用普通短链默认有效期（`SHORTEN_TIMEOUT`，默认 3 天）；传非零秒数可覆盖本条随机短链的有效期；显式传 `0` 表示改为永久。目标命中白名单时始终永久有效；目标命中黑名单时直接返回 400。访客传非零值仍返回 403 |
 | `overwrite` | boolean | 否 | 仅管理员且指定 `key` 时生效。默认 `false`：后缀已存在且未过期时返回 409；设为 `true` 才覆盖原记录 |
 | `password` | string | 否 | 管理密码。也可以用 `Authorization: Bearer <password>` 请求头，二者同时存在时以请求头为准 |
 | `hash` | string | 否 | **已废弃**。旧版的 `md5(url + password)` 凭证不再被接受 |
 
-> 普通访客不需要也不能指定 `key` 或非零的 `expiresIn`，其随机短链自动使用公众默认有效期。更改任何有效期或使用自定义后缀都需要管理员凭证。如果请求中带了任何非空密码或 Bearer 凭证但验证失败，会直接返回 401，而不会悄悄降级为访客请求。
+> 普通访客不需要也不能指定 `key` 或非零的 `expiresIn`，其随机短链自动使用默认有效期。更改任何有效期、使用自定义后缀或调用后台接口都需要管理员凭证。如果请求中带了任何非空密码或 Bearer 凭证但验证失败，会直接返回 401，而不会悄悄降级为访客请求。
 
 管理密码对应的 Worker 配置项是 `PASSWORD`（推荐用 Secret）。**未配置 `PASSWORD` 时管理功能完全关闭**：既不存在默认密码，也不能使用自定义后缀或有效期；此时携带密码会得到 403 `ADMIN_DISABLED`。
 
@@ -71,9 +73,12 @@ HTTP `200 OK`：
 
 `expiresAt` 规则：
 
-- 公众默认：普通访客或未指定自定义后缀，且未传 `expiresIn`：`createdAt + SHORTEN_TIMEOUT`（默认 3 天）；`SHORTEN_TIMEOUT=0` 时为 `null`。该规则适用于所有新版短链，包括目标域名命中白名单的短链；白名单不再豁免过期。
-- 管理员自定义后缀：未传 `expiresIn` 或传 `0` 时 `null`（永久）；传非零值时为 `createdAt + expiresIn * 1000`。
-- 管理员未填自定义后缀：可传非零 `expiresIn` 覆盖本条随机短链的公众默认有效期；显式传 `0` 则改为永久。管理员省略 `expiresIn` 时仍使用公众默认有效期。
+- **白名单优先**：目标主机命中白名单（精确匹配或其任意子域名）时 `expiresAt: null`，永久有效；即使请求携带了管理员 `expiresIn` 也按白名单永久保存。
+- **黑名单拒绝**：目标主机命中黑名单（精确匹配或其任意子域名）时返回 400 `BLOCKED_HOST`，不会创建记录。
+- **黑名单优先于旧记录**：加入黑名单后，指向该域名及子域名的已有短链立即失效并清除；从白名单移除后，旧的永久记录也不再有效。
+- **普通默认**：非白名单目标，未传 `expiresIn` 时使用 `createdAt + SHORTEN_TIMEOUT`（默认 3 天）；`SHORTEN_TIMEOUT=0` 时为 `null`。
+- **管理员自定义后缀**：非白名单目标且指定 `key`，未传 `expiresIn` 或传 `0` 时 `null`（永久）；传非零值时为 `createdAt + expiresIn * 1000`。
+- **管理员随机短链**：非白名单目标未指定 `key`，可传非零 `expiresIn` 覆盖默认有效期；显式传 `0` 则改为永久。省略时仍走普通默认。
 
 ### 访客示例
 
@@ -128,10 +133,14 @@ curl -X POST https://url.example.com/api/shorten \
 | 非 `http(s)` 协议、带用户名密码、含控制字符 | 400 | `INVALID_URL` |
 | 指向当前短链站点自身 | 400 | `SELF_LINK` |
 | 超过 `MAX_URL_LENGTH` | 400 | `URL_TOO_LONG` |
-| 目标域名命中 `BLOCKED_HOSTS` | 400 | `BLOCKED_HOST` |
+| 目标域名命中黑名单（`BLOCKED_HOSTS` 种子或后台黑名单） | 400 | `BLOCKED_HOST` |
 | 自定义后缀格式不合法 | 400 | `INVALID_ALIAS` |
 | 自定义后缀为保留字（`api`、`admin`、`favicon`、`index`、`robots`） | 400 | `RESERVED_ALIAS` |
 | 有效期无效（负数、非数字、1–59 秒、超过 10 年） | 400 | `INVALID_EXPIRY` |
+| 后台提交的域名为空、格式错误或超长 | 400 | `INVALID_DOMAIN` |
+| 白名单或黑名单不是数组 | 400 | `INVALID_DOMAIN_LIST` |
+| 单个名单超过 200 个域名 | 400 | `TOO_MANY_DOMAINS` |
+| 同一域名同时出现在白名单和黑名单 | 400 | `DOMAIN_RULE_CONFLICT` |
 | 访客尝试指定非零 `expiresIn`（即使未指定 `key`） | 403 | `ADMIN_REQUIRED` |
 | 请求体不是 JSON 对象 / 为空 / 语法错误 | 400 | `INVALID_JSON` |
 | 请求体超过 32 KiB | 413 | `PAYLOAD_TOO_LARGE` |
@@ -141,7 +150,8 @@ curl -X POST https://url.example.com/api/shorten \
 | `DEMO_MODE=false` 且访客目标不在白名单 | 403 | `DEMO_DISABLED` |
 | 自定义后缀已存在且没有 `overwrite: true` | 409 | `ALIAS_TAKEN` |
 | Worker 未绑定 `LINKS` KV | 500 | `KV_NOT_BOUND` |
-| KV 写入失败 | 503 | `KV_WRITE_FAILED` |
+| KV 写入失败（含后台保存名单） | 503 | `KV_WRITE_FAILED` |
+| 名单变更时无法枚举旧短链，规则未修改 | 503 | `CLEANUP_FAILED` |
 | 连续生成随机 key 仍失败 | 503 | `KEY_GENERATION_FAILED` |
 
 错误响应示例：
@@ -162,6 +172,86 @@ curl -X POST https://url.example.com/api/shorten \
 1. 失败时不再返回 HTTP 200 或字符串 `": Error: ..."`；请根据 HTTP 状态和 `ok` 字段判断。
 2. 旧前端发送的 MD5 `hash` 不再代表管理员身份；请迁移到 `password` 或 Bearer。
 
+## 管理员登录
+
+```http
+POST /api/admin/login
+Content-Type: application/json
+
+{ "password": "your-secret" }
+```
+
+也支持 `Authorization: Bearer <password>`。密码验证成功后返回：
+
+```json
+{ "ok": true, "admin": true }
+```
+
+| 情况 | HTTP | `code` |
+| --- | --- | --- |
+| 未提供密码 | 401 | `INVALID_PASSWORD` |
+| 密码错误或 Bearer 格式错误 | 401 | `INVALID_PASSWORD` |
+| 站点未配置 `PASSWORD` Secret | 403 | `ADMIN_DISABLED` |
+
+登录接口不会签发或回显额外凭证；后台请求继续使用同一管理密码作为 Bearer。网页端仅在当前页面的 JavaScript 内存中保留密码，不写入 localStorage 或 cookie，刷新页面、关闭弹窗后就需要重新登录。请始终在 HTTPS 下调用。
+
+## 域名规则设置
+
+后台的白名单 / 黑名单保存在 `LINKS` KV 的内部配置键 `__020_settings_v1__`，不需要额外创建命名空间。两个接口都需要管理员凭证：
+
+```http
+GET /api/admin/settings
+Authorization: Bearer <password>
+```
+
+```json
+{
+  "ok": true,
+  "whitelist": ["gw124.com", "example.org"],
+  "blacklist": ["spam.example"],
+  "persisted": true
+}
+```
+
+`persisted=false` 表示云端还没有保存过名单，此时返回的是环境变量 `WHITE_LIST` / `BLOCKED_HOSTS` 作为初始种子。首次保存后 `persisted=true`，环境变量不再覆盖云端名单。
+
+保存完整名单（整体替换）：
+
+```http
+POST /api/admin/settings
+Authorization: Bearer <password>
+Content-Type: application/json
+
+{
+  "whitelist": ["gw124.com", "example.org"],
+  "blacklist": ["spam.example"]
+}
+```
+
+```json
+{
+  "ok": true,
+  "whitelist": ["gw124.com", "example.org"],
+  "blacklist": ["spam.example"],
+  "removedWhitelist": [],
+  "addedBlacklist": [],
+  "deletedRecords": 0,
+  "cleanupPending": 0
+}
+```
+
+规则与校验：
+
+- 域名会转为小写并规范化；可以提交 `example.com`、`*.example.com` 或带协议的完整 URL，最终只保存主机名。匹配规则包含域名本身及任意深度的子域名。
+- 单个名单最多 200 个域名；同一域名不能同时在两个名单中，返回 400 `DOMAIN_RULE_CONFLICT`。
+- **白名单**：命中目标的短链永久有效，且不受 `DEMO_MODE=false` 限制。
+- **黑名单**：命中目标不能创建短链，已有短链在跳转时立即判定失效并删除。
+- **移除白名单**：Worker 在保存新名单前枚举全部短链，删除目标主机命中任一被移除域名（含子域名）的全部记录，包括访客与管理员创建的永久短链；响应中的 `removedWhitelist` 和 `deletedRecords` 给出详情。之后重新生成的该域名短链按普通规则处理。
+- **新增黑名单**：`addedBlacklist` 列出本次新增项；指向这些域名及子域名的既有短链同样被清除并计入 `deletedRecords`。
+- `cleanupPending > 0` 表示名单已保存但个别 KV 删除调用失败；这些记录仍会被跳转时的即时吊销检查拒绝，不会继续跳转。
+- 内部配置键以双下划线开头，不符合自定义后缀格式，不能通过短链访问或覆盖。
+- Cloudflare KV 是最终一致存储；Worker 的跳转逻辑对白名单移除和黑名单使用实时规则兜底，避免尚未传播的旧永久记录继续解析。
+
 ## 运行时信息
 
 ```http
@@ -174,7 +264,7 @@ GET /api/info
 {
   "ok": true,
   "name": "020 短链",
-  "version": "2.3.1",
+  "version": "2.4.0",
   "demoMode": true,
   "notice": "注意：为防止示例服务被人滥用，故所有由 demo 网站生成的链接随时可能失效，如需长期使用请自行搭建。",
   "defaultTtlMs": 259200000,
@@ -194,7 +284,7 @@ GET /api/health
 {
   "ok": true,
   "status": 200,
-  "version": "2.3.1",
+  "version": "2.4.0",
   "time": "2026-12-24T11:00:00.000Z"
 }
 ```
@@ -234,9 +324,11 @@ GET /:key
 ```
 
 - `owner` 为 `admin` 或 `guest`，仅用于说明来源。
+- 白名单目标生成的永久记录带有 `"permanentReason":"whitelist"`；白名单移除后，即使旧 KV 列出的结果尚未传播到当前边缘，跳转也会立即将其判为失效并尝试删除。
+- 域名规则另存于内部键 `__020_settings_v1__`：`{ "v": 1, "whitelist": [...], "blacklist": [...], "updatedAt": 毫秒时间戳 }`，不会设置过期 TTL。
 - 当 `REMOVE_COMPLETELY=true`（默认）且记录有 `expiresAt` 时，写入 KV 会带 `expirationTtl = max(60, ceil((expiresAt - now) / 1000))`，让 Cloudflare 自动清理。KV 的 TTL 最小为 60 秒，所以短于 60 秒的全局超时只影响 TTL 粒度，真正是否过期始终由 `expiresAt` / `SHORTEN_TIMEOUT` 精确判断。
 - 当 `REMOVE_COMPLETELY=false` 时不设置 KV TTL，也不在访问过期记录时删除它，方便在后台查看历史写入；但访问仍返回 404，占用的 key 在自定义后缀冲突检查中视为已过期、可以被重新占用。
-- 旧数据兼容规则：`mode=0` 视为管理员永久；其他 `mode` 的旧记录按当前 `SHORTEN_TIMEOUT`、创建时间及读取时的白名单动态判断（旧版白名单记录继续永久）；最初的纯 URL 记录视为永久。新版 v2 记录始终以写入时的 `expiresAt` 为准，不再因白名单而免除过期。
+- 旧数据兼容规则：`mode=0` 视为管理员永久；其他 `mode` 的旧记录按当前 `SHORTEN_TIMEOUT`、创建时间及读取时的白名单动态判断（旧版白名单记录继续永久）；最初的纯 URL 记录视为永久。新版 v2 记录以写入时的 `expiresAt` 为准；`permanentReason=whitelist` 的记录随白名单移除而立即失效，黑名单目标无论新旧都不再允许跳转。
 - 说明：Cloudflare KV 是最终一致存储，写入后其他边缘位置可能有短暂传播延迟。本服务不在跳转时写 KV，因此没有内置点击次数统计。
 
 ## 备注

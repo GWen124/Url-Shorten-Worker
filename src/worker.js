@@ -1,11 +1,13 @@
 // Worker source for 020 短链. `npm run build` bundles this file and the UI into the root index.js.
-const VERSION = '2.3.1';
+const VERSION = '2.4.0';
 const UI_HTML = /*__UI_HTML__*/ '';
 
 const DEFAULT_TIMEOUT = 1000 * 60 * 60 * 24 * 3;
 const DEFAULT_LEN = 6;
 const MAX_URL_LENGTH = 4096;
 const MAX_BODY_BYTES = 32 * 1024;
+const SETTINGS_KEY = '__020_settings_v1__';
+const MAX_DOMAIN_RULES = 200;
 const KEY_ALPHABET = '23456789abcdefghjkmnpqrstuvwxyzABCDEFGHJKMNPQRSTUVWXYZ';
 const RESERVED_ALIASES = new Set(['api', 'admin', 'favicon', 'index', 'robots']);
 const DEFAULT_NOTICE = '注意：为防止示例服务被人滥用，故所有由 demo 网站生成的链接随时可能失效，如需长期使用请自行搭建。';
@@ -29,6 +31,124 @@ function parseInteger(value, fallback, min, max) {
   const parsed = Number.parseInt(value, 10);
   if (!Number.isFinite(parsed)) return fallback;
   return Math.min(max, Math.max(min, parsed));
+}
+
+function normalizeStoredDomain(value) {
+  const domain = normalizeDomain(value);
+  if (!domain || domain.length > 253) return '';
+  return /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)(?:\.(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?))*$/.test(domain) ? domain : '';
+}
+
+function normalizeRuleList(values) {
+  const result = [];
+  for (const value of values) {
+    const domain = normalizeStoredDomain(value);
+    if (domain && !result.includes(domain)) result.push(domain);
+  }
+  return result;
+}
+
+function validateRuleDomain(value) {
+  if (typeof value !== 'string') throw new HttpError(400, 'INVALID_DOMAIN', '域名必须是字符串。');
+  let input = value.trim().toLowerCase();
+  if (!input || input.length > 300) throw new HttpError(400, 'INVALID_DOMAIN', '请输入有效的域名，例如 example.com。');
+  input = input.replace(/^\*\./, '');
+  let hostname = '';
+  try {
+    const parsed = new URL(input.includes('://') ? input : 'http://' + input);
+    hostname = parsed.hostname.toLowerCase().replace(/\.+$/, '');
+  } catch {
+    throw new HttpError(400, 'INVALID_DOMAIN', '请输入有效的域名，例如 example.com。');
+  }
+  const domain = normalizeStoredDomain(hostname);
+  if (!domain) throw new HttpError(400, 'INVALID_DOMAIN', '请输入有效的域名，例如 example.com。');
+  return domain;
+}
+
+function normalizeAdminRuleList(value, label) {
+  if (!Array.isArray(value)) throw new HttpError(400, 'INVALID_DOMAIN_LIST', label + '必须是域名数组。');
+  if (value.length > MAX_DOMAIN_RULES) throw new HttpError(400, 'TOO_MANY_DOMAINS', `白名单和黑名单各最多 ${MAX_DOMAIN_RULES} 个域名。`);
+  const result = [];
+  for (const item of value) {
+    const domain = validateRuleDomain(item);
+    if (!result.includes(domain)) result.push(domain);
+  }
+  return result;
+}
+
+function parseRuleSettings(raw, config) {
+  if (raw) {
+    try {
+      const parsed = JSON.parse(raw);
+      if (parsed && parsed.v === 1 && Array.isArray(parsed.whitelist) && Array.isArray(parsed.blacklist)) {
+        return { whitelist: normalizeRuleList(parsed.whitelist), blacklist: normalizeRuleList(parsed.blacklist), stored: true };
+      }
+    } catch {
+      // 配置损坏时退回环境变量种子，保证站点仍可用。
+    }
+  }
+  return { whitelist: normalizeRuleList(config.whiteList || []), blacklist: normalizeRuleList(config.blockedHosts || []), stored: false };
+}
+
+/** 首次保存前使用环境变量作为种子；保存后云端设置即成为唯一规则来源。 */
+async function loadRuleSettings(kv, config) {
+  const raw = await kv.get(SETTINGS_KEY);
+  return parseRuleSettings(raw, config);
+}
+
+async function saveRuleSettings(kv, whitelist, blacklist) {
+  const value = JSON.stringify({ v: 1, whitelist, blacklist, updatedAt: Date.now() });
+  await kv.put(SETTINGS_KEY, value);
+}
+
+function domainsOverlap(left, right) {
+  const rightSet = new Set(right);
+  return left.some((domain) => rightSet.has(domain));
+}
+
+async function listAllKvKeys(kv) {
+  const names = [];
+  const seenCursors = new Set();
+  let cursor;
+  do {
+    const page = cursor ? await kv.list({ cursor, limit: 1000 }) : await kv.list({ limit: 1000 });
+    if (!page || !Array.isArray(page.keys)) break;
+    for (const entry of page.keys) {
+      const name = typeof entry === 'string' ? entry : entry && entry.name;
+      if (name) names.push(name);
+    }
+    if (page.list_complete) break;
+    const next = page.cursor;
+    if (!next || seenCursors.has(next)) break;
+    seenCursors.add(next);
+    cursor = next;
+  } while (cursor);
+  return names;
+}
+
+/** 找出指向已移出白名单域名（含子域名）的全部既有短链记录。 */
+async function collectRecordsForDomains(kv, domains) {
+  if (!domains.length) return [];
+  let keys;
+  try {
+    keys = await listAllKvKeys(kv);
+  } catch (error) {
+    console.error('KV list failed during domain rule cleanup:', error && error.message ? error.message : error);
+    throw new HttpError(503, 'CLEANUP_FAILED', '无法枚举旧短链记录，域名规则未修改，请稍后重试。');
+  }
+  const matched = [];
+  for (const name of keys) {
+    if (name === SETTINGS_KEY) continue;
+    let raw;
+    try {
+      raw = await kv.get(name);
+    } catch {
+      continue;
+    }
+    const record = parseStoredRecord(raw);
+    if (record && isHostInList(record.hostname, domains)) matched.push(name);
+  }
+  return matched;
 }
 
 /** 支持旧版写法，例如 "1000 * 60 * 10"。 */
@@ -313,6 +433,7 @@ function parseStoredRecord(raw) {
           owner: parsed.owner === 'admin' ? 'admin' : 'guest',
           createdAt: Number.isFinite(parsed.createdAt) ? parsed.createdAt : Date.now(),
           expiresAt: Number.isFinite(parsed.expiresAt) ? parsed.expiresAt : null,
+          permanentReason: parsed.permanentReason === 'whitelist' ? 'whitelist' : undefined,
         };
       }
     } catch {
@@ -357,12 +478,20 @@ function isExpired(record, config, now) {
   return expiresAt !== null && (now || Date.now()) >= expiresAt;
 }
 
+/** 名单变更后的即时兜底：黑名单目标立即失效；白名单移除后旧的永久记录也将失效。 */
+function isRevokedRecord(record, config) {
+  if (checkBlocked(record.hostname, config)) return true;
+  if (record.legacy || checkWhite(record.hostname, config)) return false;
+  if (record.permanentReason === 'whitelist') return true;
+  return record.expiresAt === null && record.owner === 'guest' && config.shortenTimeout > 0;
+}
+
 async function loadTarget(kv, key, config) {
   const raw = await kv.get(key);
   if (!raw) return null;
   const record = parseStoredRecord(raw);
   if (!record) return null;
-  if (isExpired(record, config)) {
+  if (isRevokedRecord(record, config) || isExpired(record, config)) {
     if (config.removeCompletely && typeof kv.delete === 'function') {
       try {
         await kv.delete(key);
@@ -395,15 +524,17 @@ async function handleShorten(request, env, config) {
     throw new HttpError(403, 'ADMIN_REQUIRED', '自定义后缀与有效期仅管理员可用，请先填写正确的管理密码。');
   }
 
+  const kv = getKv(env);
+  const rules = await loadRuleSettings(kv, config);
+  const effectiveConfig = { ...config, whiteList: rules.whitelist, blockedHosts: rules.blacklist };
   const requestUrl = new URL(request.url);
-  const target = validateTargetUrl(body.url, config, requestUrl);
+  const target = validateTargetUrl(body.url, effectiveConfig, requestUrl);
   const admin = auth.valid;
-  const whitelisted = checkWhite(target.hostname, config);
-  if (!admin && !config.demoMode && !whitelisted) {
+  const whitelisted = checkWhite(target.hostname, effectiveConfig);
+  if (!admin && !effectiveConfig.demoMode && !whitelisted) {
     throw new HttpError(403, 'DEMO_DISABLED', '站点已关闭演示模式，仅管理员或白名单域名可以创建短链。');
   }
 
-  const kv = getKv(env);
   let key;
   let overwrite = false;
   if (admin && hasAlias) {
@@ -412,7 +543,7 @@ async function handleShorten(request, env, config) {
     const existingRaw = await kv.get(key);
     if (existingRaw && !overwrite) {
       const existing = parseStoredRecord(existingRaw);
-      if (existing && !isExpired(existing, config, Date.now())) {
+      if (existing && !isRevokedRecord(existing, effectiveConfig) && !isExpired(existing, effectiveConfig, Date.now())) {
         throw new HttpError(409, 'ALIAS_TAKEN', '这个后缀已被占用，换一个试试，或勾选覆盖已有短链。');
       }
     }
@@ -422,13 +553,15 @@ async function handleShorten(request, env, config) {
 
   const now = Date.now();
   let expiresAt = null;
-  // 所有新版公众随机短链统一使用全局有效期，白名单只决定是否允许创建，不再豁免过期。
-  // 管理员凭密码可覆盖随机短链或自定义后缀的有效期；自定义后缀未指定时默认永久。
+  // 白名单目标永久有效；黑名单已在 validateTargetUrl 阶段拒绝。
+  // 其他目标：公众随机短链使用默认有效期，管理员凭密码可覆盖随机短链或自定义后缀的有效期。
   const adminExpiryOverride = admin && (hasAlias || hasExpiryInput);
-  if (adminExpiryOverride) {
+  if (whitelisted) {
+    expiresAt = null;
+  } else if (adminExpiryOverride) {
     if (expiresIn > 0) expiresAt = now + expiresIn * 1000;
-  } else if (config.shortenTimeout > 0) {
-    expiresAt = now + config.shortenTimeout;
+  } else if (effectiveConfig.shortenTimeout > 0) {
+    expiresAt = now + effectiveConfig.shortenTimeout;
   }
 
   const record = {
@@ -438,6 +571,7 @@ async function handleShorten(request, env, config) {
     owner: admin ? 'admin' : 'guest',
     expiresAt,
   };
+  if (whitelisted) record.permanentReason = 'whitelist';
   const options = {};
   if (expiresAt !== null && config.removeCompletely) {
     options.expirationTtl = Math.max(60, Math.ceil((expiresAt - now) / 1000));
@@ -458,6 +592,77 @@ async function handleShorten(request, env, config) {
     alias: key,
     createdAt: now,
     expiresAt,
+  }, 200, config);
+}
+
+function assertAdminAuth(auth, config) {
+  if (auth.malformed) throw new HttpError(401, 'INVALID_PASSWORD', '管理凭证格式不正确。');
+  if (auth.disabled) throw new HttpError(403, 'ADMIN_DISABLED', '此站点未配置管理密码，管理功能不可用。');
+  if (!auth.provided || !auth.valid) throw new HttpError(401, 'INVALID_PASSWORD', auth.provided ? '管理密码不正确。' : '请输入管理员密码。');
+}
+
+async function handleAdminLogin(request, env, config) {
+  const body = await readJsonBody(request);
+  const auth = await resolveAdmin(request, body, config);
+  assertAdminAuth(auth, config);
+  return jsonResponse({ ok: true, admin: true }, 200, config);
+}
+
+async function handleAdminGetSettings(request, env, config) {
+  const auth = await resolveAdmin(request, {}, config);
+  assertAdminAuth(auth, config);
+  const kv = getKv(env);
+  const rules = await loadRuleSettings(kv, config);
+  return jsonResponse({ ok: true, whitelist: rules.whitelist, blacklist: rules.blacklist, persisted: rules.stored }, 200, config);
+}
+
+async function handleAdminSaveSettings(request, env, config) {
+  const body = await readJsonBody(request);
+  const auth = await resolveAdmin(request, body, config);
+  assertAdminAuth(auth, config);
+  const whitelist = normalizeAdminRuleList(body.whitelist, '白名单');
+  const blacklist = normalizeAdminRuleList(body.blacklist, '黑名单');
+  if (domainsOverlap(whitelist, blacklist)) {
+    throw new HttpError(400, 'DOMAIN_RULE_CONFLICT', '同一个域名不能同时出现在白名单和黑名单中。');
+  }
+  const kv = getKv(env);
+  const previous = await loadRuleSettings(kv, config);
+  const removedWhitelist = previous.whitelist.filter((domain) => !whitelist.includes(domain));
+  const addedBlacklist = blacklist.filter((domain) => !previous.blacklist.includes(domain));
+  const purgeDomains = [...removedWhitelist];
+  for (const domain of addedBlacklist) if (!purgeDomains.includes(domain)) purgeDomains.push(domain);
+  let purgeKeys = [];
+  if (purgeDomains.length) {
+    try {
+      purgeKeys = await collectRecordsForDomains(kv, purgeDomains);
+    } catch (error) {
+      if (error instanceof HttpError) throw error;
+      throw new HttpError(503, 'CLEANUP_FAILED', '无法读取旧短链记录，域名规则未修改，请稍后重试。');
+    }
+  }
+  try {
+    await saveRuleSettings(kv, whitelist, blacklist);
+  } catch (error) {
+    console.error('KV settings write failed:', error && error.message ? error.message : error);
+    throw new HttpError(503, 'KV_WRITE_FAILED', '域名规则保存失败，请稍后重试。');
+  }
+  let deletedRecords = 0;
+  for (const name of purgeKeys) {
+    try {
+      await kv.delete(name);
+      deletedRecords += 1;
+    } catch (error) {
+      console.error('KV cleanup delete failed:', error && error.message ? error.message : error);
+    }
+  }
+  return jsonResponse({
+    ok: true,
+    whitelist,
+    blacklist,
+    removedWhitelist,
+    addedBlacklist,
+    deletedRecords,
+    cleanupPending: purgeKeys.length - deletedRecords,
   }, 200, config);
 }
 
@@ -519,6 +724,17 @@ async function handleRequest(request, env) {
     return htmlResponse(UI_HTML, 200, config, method === 'HEAD');
   }
 
+  if (pathname === '/api/admin/login') {
+    if (method !== 'POST') return errorResponse(405, 'METHOD_NOT_ALLOWED', '该接口仅支持 POST。', config, { Allow: 'POST, OPTIONS' });
+    return handleAdminLogin(request, env, config);
+  }
+
+  if (pathname === '/api/admin/settings') {
+    if (method === 'GET' || method === 'HEAD') return handleAdminGetSettings(request, env, config);
+    if (method === 'POST') return handleAdminSaveSettings(request, env, config);
+    return errorResponse(405, 'METHOD_NOT_ALLOWED', '该接口仅支持 GET 或 POST。', config, { Allow: 'GET, POST, OPTIONS' });
+  }
+
   if (pathname === '/api/info') {
     if (method !== 'GET' && method !== 'HEAD') return errorResponse(405, 'METHOD_NOT_ALLOWED', '不支持的请求方法。', config);
     const payload = {
@@ -568,7 +784,9 @@ async function handleRequest(request, env) {
       }
       if (key && !key.includes('/') && key.length <= 128) {
         const kv = getKv(env);
-        const record = await loadTarget(kv, key, config);
+        const rules = await loadRuleSettings(kv, config);
+        const effectiveConfig = { ...config, whiteList: rules.whitelist, blockedHosts: rules.blacklist };
+        const record = await loadTarget(kv, key, effectiveConfig);
         if (record) {
           return new Response(null, {
             status: 302,

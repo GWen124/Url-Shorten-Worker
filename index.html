@@ -195,6 +195,12 @@ svg { display: block; flex: none; }
   transition: transform .2s ease, border-color .2s ease, background-color .2s ease;
 }
 .icon-button:hover { transform: translateY(-2px); border-color: var(--ink); background: var(--card); }
+.admin-entry { height: 42px; padding: 0 15px; display: inline-flex; align-items: center; gap: 7px; border: 1px solid var(--line); border-radius: 999px; background: var(--icon-button-bg); color: var(--ink-soft); font-family: var(--font-sans); font-size: 12.5px; font-weight: 650; white-space: nowrap; backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); transition: transform .2s ease, border-color .2s ease, background-color .2s ease, color .2s ease; }
+.admin-entry:hover { transform: translateY(-1px); border-color: var(--ink); color: var(--ink); }
+.admin-entry .admin-unlocked-icon { display: none; }
+.admin-entry.is-authenticated { background: var(--ink); color: var(--paper); border-color: var(--ink); }
+.admin-entry.is-authenticated .admin-lock-closed { display: none; }
+.admin-entry.is-authenticated .admin-unlocked-icon { display: block; }
 .theme-control { position: relative; display: inline-flex; }
 .theme-toggle { position: relative; overflow: hidden; }
 .theme-toggle svg { position: absolute; opacity: 0; transform: translateY(10px) rotate(-24deg) scale(.82); transition: transform .35s cubic-bezier(.2,.8,.2,1), opacity .25s ease; }
@@ -301,6 +307,9 @@ html[data-theme-preference="dark"] .theme-toggle .icon-moon { opacity: 1; transf
 .checkbox-row input:checked + .checkbox-box { background: var(--ink); border-color: var(--ink); color: var(--paper); }
 .checkbox-row input:focus-visible + .checkbox-box { outline: 2px solid var(--focus); outline-offset: 2px; }
 .advanced-note { margin: -3px 0 0; font-size: 10.5px; line-height: 1.6; color: var(--ink-faint); }
+.public-policy { display: flex; align-items: center; gap: 8px; margin: 12px 2px 0; color: var(--ink-faint); font-size: 11px; font-weight: 500; line-height: 1.65; }
+.public-policy-dot { width: 5px; height: 5px; flex: none; border-radius: 50%; background: var(--ink-faint); }
+.public-policy strong { color: var(--ink-soft); font-weight: 750; }
 .submit-button {
   width: 100%; min-height: 61px; margin-top: 22px; padding: 0 12px 0 25px;
   display: flex; align-items: center; justify-content: space-between; gap: 16px;
@@ -416,6 +425,52 @@ html[data-theme-preference="dark"] .theme-toggle .icon-moon { opacity: 1; transf
 .qr-button-primary { background: var(--ink); color: var(--paper); border-color: var(--ink); }
 .qr-button-primary:hover { background: var(--ink); opacity: .88; }
 
+/* ---------- Admin login & console ---------- */
+.admin-dialog { width: fit-content; max-width: calc(100vw - 20px); max-height: calc(100vh - 20px); margin: auto; padding: 0; border: 0; border-radius: 25px; background: transparent; color: var(--ink); overflow: visible; }
+.admin-dialog::backdrop { background: rgba(0, 0, 0, .58); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); }
+.admin-dialog[open] { animation: dialog-in .3s cubic-bezier(.2,.8,.25,1.05) both; }
+.admin-login-sheet { position: relative; width: min(92vw, 420px); padding: 32px 30px 28px; background: var(--card); border: 1px solid var(--card-border); border-radius: 25px; box-shadow: 0 34px 90px -24px rgba(0, 0, 0, .55); text-align: left; }
+.admin-login-sheet h3, .admin-console-sheet h3 { margin: 8px 0 0; font-size: 26px; font-weight: 800; letter-spacing: -.04em; color: var(--ink); }
+.admin-intro, .admin-console-sub { margin: 9px 0 0; color: var(--ink-soft); font-size: 12px; line-height: 1.75; }
+.admin-login-form { margin-top: 22px; }
+.admin-login-form > label { display: block; margin-bottom: 8px; color: var(--ink-soft); font-size: 11.5px; font-weight: 700; }
+.admin-login-form .password-field { height: 46px; border-radius: 11px; }
+.admin-login-form .password-field input { font-size: 13.5px; }
+.admin-error { margin: 10px 0 0; padding: 9px 11px; border: 1px solid var(--ink); border-radius: 9px; background: var(--danger-bg); color: var(--ink); font-size: 11.5px; font-weight: 650; line-height: 1.6; }
+.admin-login-actions { display: grid; grid-template-columns: .8fr 1.2fr; gap: 9px; margin-top: 20px; }
+.admin-button { min-height: 44px; padding: 0 16px; display: inline-flex; align-items: center; justify-content: center; gap: 7px; border: 1px solid var(--card-border); border-radius: 11px; background: transparent; color: var(--ink); font-family: var(--font-sans); font-size: 12.5px; font-weight: 700; white-space: nowrap; transition: transform .18s ease, opacity .2s ease, background-color .2s ease; }
+.admin-button:hover:not(:disabled) { transform: translateY(-1px); }
+.admin-button:disabled, .rule-add-button:disabled, .rule-remove:disabled { opacity: .5; cursor: progress; }
+.admin-button-primary { background: var(--ink); color: var(--paper); border-color: var(--ink); }
+.admin-button-primary:hover:not(:disabled) { opacity: .88; }
+.admin-button-ghost:hover:not(:disabled) { background: var(--paper-deep); }
+.admin-console-sheet { position: relative; width: min(94vw, 680px); max-height: calc(100vh - 28px); overflow-y: auto; padding: 32px 30px 26px; background: var(--card); border: 1px solid var(--card-border); border-radius: 25px; box-shadow: 0 34px 90px -24px rgba(0, 0, 0, .55); text-align: left; }
+.admin-console-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 18px; padding-right: 8px; }
+.admin-console-close { top: 17px; right: 17px; }
+.rule-card { margin-top: 18px; padding: 18px; border: 1px solid var(--field-border); border-radius: 16px; background: var(--advanced-bg); }
+.rule-head { display: flex; align-items: flex-start; gap: 12px; }
+.rule-icon { width: 38px; height: 38px; flex: none; display: grid; place-items: center; border-radius: 11px; background: var(--ink); color: var(--paper); }
+.rule-icon-inverse { background: transparent; color: var(--ink); border: 1.5px solid var(--ink); }
+.rule-head h4 { margin: 1px 0 0; color: var(--ink); font-size: 15px; font-weight: 800; letter-spacing: -.01em; }
+.rule-head h4 span { margin-left: 6px; padding: 2px 7px; border: 1px solid var(--field-border); border-radius: 999px; color: var(--ink-soft); font-size: 9.5px; font-weight: 650; vertical-align: 1px; }
+.rule-head p { margin: 5px 0 0; color: var(--ink-soft); font-size: 11.5px; line-height: 1.7; }
+.rule-add-form { display: flex; gap: 8px; margin-top: 14px; }
+.rule-input { flex: 1 1 auto; min-width: 0; height: 42px; padding: 0 12px; border: 1px solid var(--field-border); border-radius: 10px; outline: 0; background: var(--card-raised); color: var(--ink); font-family: var(--font-mono); font-size: 12px; font-weight: 500; transition: border-color .2s ease, box-shadow .2s ease; }
+.rule-input:focus { border-color: var(--ink); box-shadow: 0 0 0 3px var(--focus-ring); }
+.rule-input::placeholder { color: var(--ink-faint); opacity: .8; }
+.rule-add-button { flex: none; height: 42px; padding: 0 15px; border: 1px solid var(--ink); border-radius: 10px; background: var(--ink); color: var(--paper); font-family: var(--font-sans); font-size: 11.5px; font-weight: 700; white-space: nowrap; transition: transform .18s ease, opacity .2s ease; }
+.rule-add-button:hover:not(:disabled) { transform: translateY(-1px); opacity: .88; }
+.rule-list { list-style: none; margin: 12px 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: 8px; }
+.rule-list:empty { display: none; }
+.rule-item { display: inline-flex; align-items: center; gap: 5px; max-width: 100%; min-height: 32px; padding: 3px 4px 3px 11px; border: 1px solid var(--field-border); border-radius: 999px; background: var(--card-raised); color: var(--ink); font-family: var(--font-mono); font-size: 10.5px; font-weight: 600; letter-spacing: .01em; }
+.rule-domain { min-width: 0; overflow-wrap: anywhere; }
+.rule-remove { width: 24px; height: 24px; flex: none; padding: 0; display: grid; place-items: center; border: 0; border-radius: 50%; background: transparent; color: var(--ink-faint); transition: color .18s ease, background-color .18s ease; }
+.rule-remove:hover:not(:disabled) { color: var(--ink); background: var(--paper-deep); }
+.rule-empty { margin: 12px 0 0; color: var(--ink-faint); font-size: 11.5px; }
+.admin-console-note { margin: 16px 2px 0; color: var(--ink-faint); font-size: 10.5px; line-height: 1.7; }
+.admin-console-footer { display: flex; justify-content: flex-end; margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--line); }
+.admin-logout-button { min-height: 40px; color: var(--ink-soft); }
+
 /* ---------- Toast ---------- */
 .toast-region { position: fixed; left: 50%; bottom: 28px; z-index: 100; transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; gap: 8px; pointer-events: none; width: max-content; max-width: calc(100vw - 32px); }
 .toast { display: inline-flex; align-items: center; gap: 8px; max-width: 100%; padding: 10px 17px; border: 1px solid transparent; border-radius: 999px; background: var(--toast-bg); color: var(--toast-ink); box-shadow: 0 9px 26px rgba(0, 0, 0, .2); font-size: 12.5px; font-weight: 650; line-height: 1.5; animation: toast-in .28s cubic-bezier(.2,.8,.2,1.1) both; transition: background-color .3s ease, color .3s ease; }
@@ -451,6 +506,12 @@ html[data-theme-preference="dark"] .theme-toggle .icon-moon { opacity: 1; transf
 }
 @media (max-width: 720px) {
   .container { width: calc(100% - 36px); }
+  .admin-entry { padding: 0 11px; gap: 5px; font-size: 11.5px; }
+  .admin-console-sheet { padding: 28px 20px 22px; border-radius: 22px; }
+  .admin-login-sheet { padding: 29px 22px 24px; }
+  .rule-card { padding: 15px; }
+  .rule-add-form { flex-direction: column; }
+  .rule-add-button { width: 100%; }
   .site-header { min-height: 82px; }
   .brand-mark { width: 40px; height: 40px; border-radius: 12px; }
   .brand-name { font-size: 22px; }
@@ -483,6 +544,8 @@ html[data-theme-preference="dark"] .theme-toggle .icon-moon { opacity: 1; transf
 }
 @media (max-width: 390px) {
   .container { width: calc(100% - 28px); }
+  .admin-entry { height: 39px; padding: 0 10px; }
+  .admin-entry span { font-size: 11px; }
   .header-actions { gap: 6px; }
   .icon-button { width: 39px; height: 39px; }
   .brand-caption { display: none; }
@@ -526,6 +589,11 @@ body.dialog-open { overflow: hidden; }
       <a class="icon-button" href="https://github.com/GWen124/Url-Shorten-Worker" target="_blank" rel="noopener noreferrer" aria-label="在 GitHub 查看项目" title="GitHub">
         <svg viewBox="0 0 24 24" width="19" height="19" fill="currentColor" aria-hidden="true"><path d="M12 .7a11.3 11.3 0 0 0-3.57 22.02c.56.1.77-.25.77-.55v-2.15c-3.14.68-3.8-1.33-3.8-1.33-.51-1.31-1.26-1.66-1.26-1.66-1.03-.7.08-.69.08-.69 1.14.08 1.74 1.17 1.74 1.17 1.01 1.74 2.66 1.24 3.31.95.1-.74.4-1.24.72-1.53-2.51-.29-5.15-1.26-5.15-5.58 0-1.23.44-2.24 1.17-3.03-.12-.29-.51-1.44.11-3 0 0 .95-.3 3.11 1.16a10.8 10.8 0 0 1 5.66 0c2.16-1.46 3.11-1.16 3.11-1.16.62 1.56.23 2.71.11 3 .73.79 1.17 1.8 1.17 3.03 0 4.33-2.65 5.28-5.17 5.57.41.35.77 1.04.77 2.1v3.11c0 .3.2.66.78.55A11.3 11.3 0 0 0 12 .7Z"/></svg>
       </a>
+      <button class="admin-entry" id="adminEntryBtn" type="button" aria-haspopup="dialog" aria-controls="adminLoginDialog" aria-label="管理员登录" title="管理员登录">
+        <svg class="admin-lock-closed" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4.5" y="10.5" width="15" height="10" rx="2.5"/><path d="M8 10.5V7.8a4 4 0 0 1 8 0v2.7M12 14.3v2.4"/></svg>
+        <svg class="admin-unlocked-icon" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4.5" y="10.5" width="15" height="10" rx="2.5"/><path d="M8 10.5V7.8a4 4 0 0 1 7.6-1.8M12 14.3v2.4"/></svg>
+        <span id="adminEntryLabel">管理员登录</span>
+      </button>
       <div class="theme-control">
         <button class="icon-button theme-toggle" id="themeToggle" type="button" aria-label="主题模式：跟随系统" title="主题模式：跟随系统" aria-haspopup="menu" aria-expanded="false" aria-controls="themeMenu">
           <svg class="icon-system" viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="12.5" rx="2.2"/><path d="M8 20h8M12 16.5V20"/></svg>
@@ -614,7 +682,7 @@ body.dialog-open { overflow: hidden; }
             </div>
             <div class="field-meta">
               <span class="field-hint" id="urlHint" aria-live="polite">支持 http:// 与 https:// 链接</span>
-              <button class="advanced-toggle" id="advancedToggle" type="button" aria-expanded="false" aria-controls="advancedPanel">
+              <button class="advanced-toggle" id="advancedToggle" type="button" aria-expanded="false" aria-controls="advancedPanel" hidden>
                 <span>高级选项</span>
                 <span class="advanced-badge" id="advancedBadge" hidden>已设置</span>
                 <svg class="chevron" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
@@ -623,25 +691,15 @@ body.dialog-open { overflow: hidden; }
 
             <div class="advanced-panel" id="advancedPanel" hidden>
               <div class="advanced-inner">
-                <div class="field-group">
-                  <label for="aliasInput">自定义后缀 <span class="label-note">需管理密码</span></label>
+                <div class="field-group field-full">
+                  <label for="aliasInput">自定义后缀 <span class="label-note">可选 · 管理员</span></label>
                   <div class="prefix-field">
                     <span class="prefix" id="shortPrefix" aria-hidden="true">/</span>
                     <input id="aliasInput" name="alias" type="text" placeholder="my-link" maxlength="32" autocomplete="off" autocapitalize="off" spellcheck="false">
                   </div>
                 </div>
-                <div class="field-group">
-                  <label for="passwordInput">管理密码</label>
-                  <div class="password-field">
-                    <input id="passwordInput" name="password" type="password" placeholder="输入管理密码" maxlength="256" autocomplete="off">
-                    <button class="password-toggle" id="passwordToggle" type="button" aria-label="显示密码" title="显示或隐藏密码">
-                      <svg class="eye-open" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12Z"/><circle cx="12" cy="12" r="3"/></svg>
-                      <svg class="eye-closed" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3l18 18M10.6 6.1A9.8 9.8 0 0 1 12 6c6 0 9.5 6 9.5 6a15 15 0 0 1-2.2 3M6.2 7.4A15.7 15.7 0 0 0 2.5 12S6 18 12 18c1.2 0 2.3-.2 3.3-.6M9.9 9.9a3 3 0 0 0 4.2 4.2"/></svg>
-                    </button>
-                  </div>
-                </div>
                 <div class="field-group field-full">
-                  <label for="publicExpirySelect">公众短链有效期 <span class="label-note">默认 3 天 · 修改需管理密码</span></label>
+                  <label for="publicExpirySelect">本条公众短链有效期 <span class="label-note">默认 3 天 · 不填后缀时生效</span></label>
                   <div class="select-wrap is-disabled">
                     <select id="publicExpirySelect" disabled>
                       <option value="259200" selected>3 天（默认）</option>
@@ -656,7 +714,7 @@ body.dialog-open { overflow: hidden; }
                   </div>
                 </div>
                 <div class="field-group field-full">
-                  <label for="expirySelect">自定义后缀有效期 <span class="label-note">默认永久 · 需管理密码</span></label>
+                  <label for="expirySelect">自定义后缀有效期 <span class="label-note">默认永久 · 填写后缀后生效</span></label>
                   <div class="select-wrap is-disabled">
                     <select id="expirySelect" name="expiresIn" disabled>
                       <option value="0">永久有效（默认）</option>
@@ -675,7 +733,7 @@ body.dialog-open { overflow: hidden; }
                   <span class="checkbox-box" aria-hidden="true"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg></span>
                   <span>若后缀已存在，覆盖原链接</span>
                 </label>
-                <p class="advanced-note field-full" id="adminNote">公众短链默认 3 天；填写管理密码后，可调整两类短链的有效期并使用自定义后缀。</p>
+                <p class="advanced-note field-full" id="adminNote">管理员模式已开启：可设置自定义后缀，并为此条短链单独选择有效期。</p>
               </div>
             </div>
 
@@ -687,6 +745,11 @@ body.dialog-open { overflow: hidden; }
               </span>
             </button>
           </form>
+
+          <p class="public-policy" id="publicPolicyNote">
+            <span class="public-policy-dot" aria-hidden="true"></span>
+            <span>普通短链默认 <strong id="publicDefaultLabel">3 天</strong> · 白名单域名永久有效</span>
+          </p>
 
           <div class="notice-bar" id="noticeBar" hidden>
             <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 7.7v.2"/></svg>
@@ -763,6 +826,93 @@ body.dialog-open { overflow: hidden; }
         <button class="qr-button" id="qrCopy" type="button">
           <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2.4"/><path d="M5 15H4.5A1.5 1.5 0 0 1 3 13.5v-9A1.5 1.5 0 0 1 4.5 3h9A1.5 1.5 0 0 1 15 4.5V5"/></svg>
           复制链接
+        </button>
+      </div>
+    </div>
+  </dialog>
+
+  <dialog class="admin-dialog" id="adminLoginDialog" aria-labelledby="adminLoginTitle">
+    <div class="admin-login-sheet">
+      <button class="qr-close" id="adminLoginClose" type="button" aria-label="关闭管理员登录窗口">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>
+      </button>
+      <p class="qr-kicker">ADMIN ACCESS</p>
+      <h3 id="adminLoginTitle">管理员登录</h3>
+      <p class="admin-intro">输入管理密码后进入后台，管理自定义后缀、有效期与域名名单。</p>
+      <form class="admin-login-form" id="adminLoginForm" novalidate autocomplete="off">
+        <label for="adminPasswordInput">管理密码</label>
+        <div class="password-field">
+          <input id="adminPasswordInput" name="admin-password" type="password" placeholder="输入管理员密码" maxlength="256" autocomplete="off" required>
+          <button class="password-toggle" id="adminPasswordToggle" type="button" aria-label="显示密码" title="显示或隐藏密码">
+            <svg class="eye-open" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12Z"/><circle cx="12" cy="12" r="3"/></svg>
+            <svg class="eye-closed" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3l18 18M10.6 6.1A9.8 9.8 0 0 1 12 6c6 0 9.5 6 9.5 6a15 15 0 0 1-2.2 3M6.2 7.4A15.7 15.7 0 0 0 2.5 12S6 18 12 18c1.2 0 2.3-.2 3.3-.6M9.9 9.9a3 3 0 0 0 4.2 4.2"/></svg>
+          </button>
+        </div>
+        <p class="admin-error" id="adminLoginError" role="alert" hidden></p>
+        <div class="admin-login-actions">
+          <button class="admin-button admin-button-ghost" id="adminLoginCancel" type="button">取消</button>
+          <button class="admin-button admin-button-primary" id="adminLoginSubmit" type="submit">进入后台</button>
+        </div>
+      </form>
+    </div>
+  </dialog>
+
+  <dialog class="admin-dialog admin-console-dialog" id="adminConsoleDialog" aria-labelledby="adminConsoleTitle">
+    <div class="admin-console-sheet">
+      <div class="admin-console-head">
+        <div>
+          <p class="qr-kicker">ADMIN CONSOLE / 云端设置</p>
+          <h3 id="adminConsoleTitle">域名访问规则</h3>
+          <p class="admin-console-sub">名单保存在 Cloudflare KV，所有设备立即生效。</p>
+        </div>
+        <button class="qr-close admin-console-close" id="adminConsoleClose" type="button" aria-label="关闭管理后台">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>
+        </button>
+      </div>
+
+      <section class="rule-card" aria-labelledby="whitelistTitle">
+        <div class="rule-head">
+          <span class="rule-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l7 3v5.4c0 4.3-2.8 7.8-7 9.6-4.2-1.8-7-5.3-7-9.6V6l7-3Z"/><path d="m8.7 12 2.2 2.2 4.4-4.6"/></svg>
+          </span>
+          <div>
+            <h4 id="whitelistTitle">白名单 <span>永久有效</span></h4>
+            <p>命中的域名及其子域名生成的短链永久有效；移除域名会立即删除该域名下已有的全部短链记录。</p>
+          </div>
+        </div>
+        <form class="rule-add-form" id="whitelistForm" novalidate autocomplete="off">
+          <label class="sr-only" for="whitelistInput">添加白名单域名</label>
+          <input class="rule-input" id="whitelistInput" type="text" placeholder="例如：example.com" maxlength="300" autocapitalize="off" spellcheck="false">
+          <button class="rule-add-button" id="whitelistAddBtn" type="submit">加入白名单</button>
+        </form>
+        <ul class="rule-list" id="whitelistList" aria-live="polite"></ul>
+        <p class="rule-empty" id="whitelistEmpty">暂无白名单域名</p>
+      </section>
+
+      <section class="rule-card" aria-labelledby="blacklistTitle">
+        <div class="rule-head">
+          <span class="rule-icon rule-icon-inverse" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/><path d="m6 6 12 12"/></svg>
+          </span>
+          <div>
+            <h4 id="blacklistTitle">黑名单 <span>禁止访问</span></h4>
+            <p>命中的域名及其子域名不允许创建短链；加入黑名单后，指向这些域名的已有短链也会立即失效并清除。</p>
+          </div>
+        </div>
+        <form class="rule-add-form" id="blacklistForm" novalidate autocomplete="off">
+          <label class="sr-only" for="blacklistInput">添加黑名单域名</label>
+          <input class="rule-input" id="blacklistInput" type="text" placeholder="例如：spam.example" maxlength="300" autocapitalize="off" spellcheck="false">
+          <button class="rule-add-button" id="blacklistAddBtn" type="submit">加入黑名单</button>
+        </form>
+        <ul class="rule-list" id="blacklistList" aria-live="polite"></ul>
+        <p class="rule-empty" id="blacklistEmpty">暂无黑名单域名</p>
+      </section>
+
+      <p class="admin-console-note">同一域名不能同时加入两个名单。名单首次保存后会复制到云端并以此处为准，之后修改环境变量不再覆盖云端名单。</p>
+      <div class="admin-console-footer">
+        <button class="admin-button admin-button-ghost admin-logout-button" id="adminLogoutBtn" type="button">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 4H5.5A1.5 1.5 0 0 0 4 5.5v13A1.5 1.5 0 0 0 5.5 20H10M15 8l4 4-4 4M19 12H9"/></svg>
+          退出管理员登录
         </button>
       </div>
     </div>
@@ -3128,8 +3278,7 @@ var qrcode = function() {
     advancedBadge: $('advancedBadge'),
     aliasInput: $('aliasInput'),
     shortPrefix: $('shortPrefix'),
-    passwordInput: $('passwordInput'),
-    passwordToggle: $('passwordToggle'),
+    publicDefaultLabel: $('publicDefaultLabel'),
     publicExpirySelect: $('publicExpirySelect'),
     expirySelect: $('expirySelect'),
     overwriteToggle: $('overwriteToggle'),
@@ -3161,6 +3310,29 @@ var qrcode = function() {
     themeColorMeta: document.querySelector('meta[name="theme-color"]'),
     themeMenu: $('themeMenu'),
     themeOptions: Array.from(document.querySelectorAll('[data-theme-option]')),
+    adminEntryBtn: $('adminEntryBtn'),
+    adminEntryLabel: $('adminEntryLabel'),
+    adminLoginDialog: $('adminLoginDialog'),
+    adminLoginForm: $('adminLoginForm'),
+    adminPasswordInput: $('adminPasswordInput'),
+    adminPasswordToggle: $('adminPasswordToggle'),
+    adminLoginError: $('adminLoginError'),
+    adminLoginSubmit: $('adminLoginSubmit'),
+    adminLoginClose: $('adminLoginClose'),
+    adminLoginCancel: $('adminLoginCancel'),
+    adminConsoleDialog: $('adminConsoleDialog'),
+    adminConsoleClose: $('adminConsoleClose'),
+    adminLogoutBtn: $('adminLogoutBtn'),
+    whitelistForm: $('whitelistForm'),
+    whitelistInput: $('whitelistInput'),
+    whitelistAddBtn: $('whitelistAddBtn'),
+    whitelistList: $('whitelistList'),
+    whitelistEmpty: $('whitelistEmpty'),
+    blacklistForm: $('blacklistForm'),
+    blacklistInput: $('blacklistInput'),
+    blacklistAddBtn: $('blacklistAddBtn'),
+    blacklistList: $('blacklistList'),
+    blacklistEmpty: $('blacklistEmpty'),
   };
 
   const state = {
@@ -3173,6 +3345,10 @@ var qrcode = function() {
     loading: false,
     maxUrlLength: DEFAULT_MAX_URL_LENGTH,
     publicDefaultExpiry: '259200',
+    adminCredential: null,
+    adminRules: { whitelist: [], blacklist: [] },
+    adminRulesBusy: false,
+    adminRulesLoading: false,
   };
 
   let copyResetTimer = 0;
@@ -3479,11 +3655,11 @@ var qrcode = function() {
   }
 
   function syncExpiryControls() {
-    const hasPassword = el.passwordInput.value.length > 0;
+    const authenticated = Boolean(state.adminCredential);
     const hasAlias = el.aliasInput.value.trim().length > 0;
-    // 两类有效期都必须先填写管理密码才能修改；填写自定义后缀后只使用下方的后缀有效期。
-    const publicDisabled = !hasPassword || hasAlias;
-    const customDisabled = !hasPassword || !hasAlias;
+    // 登录后才允许调整：无后缀时调整本条随机短链，有后缀时只使用自定义后缀有效期。
+    const publicDisabled = !authenticated || hasAlias;
+    const customDisabled = !authenticated || !hasAlias;
     el.publicExpirySelect.disabled = publicDisabled;
     el.publicExpirySelect.closest('.select-wrap').classList.toggle('is-disabled', publicDisabled);
     el.expirySelect.disabled = customDisabled;
@@ -3492,18 +3668,24 @@ var qrcode = function() {
 
   function syncAdvancedBadge() {
     syncExpiryControls();
+    const authenticated = Boolean(state.adminCredential);
     const hasAlias = el.aliasInput.value.trim().length > 0;
-    const isCustomized = Boolean(hasAlias || el.passwordInput.value || el.overwriteToggle.checked || (hasAlias && el.expirySelect.value !== '0'));
+    const isCustomized = authenticated && Boolean(
+      hasAlias ||
+      el.overwriteToggle.checked ||
+      (hasAlias ? el.expirySelect.value !== '0' : el.publicExpirySelect.value !== state.publicDefaultExpiry)
+    );
     el.advancedBadge.hidden = !isCustomized;
   }
 
   function setAdvanced(open) {
-    el.advancedPanel.hidden = !open;
-    el.advancedToggle.setAttribute('aria-expanded', open ? 'true' : 'false');
+    const expanded = Boolean(state.adminCredential) && open;
+    el.advancedPanel.hidden = !expanded;
+    el.advancedToggle.setAttribute('aria-expanded', expanded ? 'true' : 'false');
   }
 
   function openAdvanced() {
-    if (el.advancedPanel.hidden) setAdvanced(true);
+    if (state.adminCredential && el.advancedPanel.hidden) setAdvanced(true);
   }
 
   function setLoading(loading) {
@@ -3864,16 +4046,16 @@ var qrcode = function() {
     }
 
     const payload = { url: raw };
-    const password = el.passwordInput.value;
+    const authenticated = Boolean(state.adminCredential);
     const alias = el.aliasInput.value.trim();
-    if (password) payload.password = password;
-    if (alias) {
-      // 自定义后缀：默认永久，也可选择其他有效期；后端会先校验管理密码。
+    if (authenticated) payload.password = state.adminCredential;
+    if (authenticated && alias) {
+      // 自定义后缀：默认永久，也可选择其他有效期；后端会先校验管理员凭证。
       payload.key = alias;
-      if (password) payload.expiresIn = Number(el.expirySelect.value) || 0;
+      payload.expiresIn = Number(el.expirySelect.value) || 0;
       if (el.overwriteToggle.checked) payload.overwrite = true;
-    } else if (password && el.publicExpirySelect.value !== state.publicDefaultExpiry) {
-      // 管理员未填写自定义后缀时，可覆盖本条公众短链的默认有效期；显式传 0 表示改为永久。
+    } else if (authenticated && el.publicExpirySelect.value !== state.publicDefaultExpiry) {
+      // 管理员未填写自定义后缀时，可覆盖本条随机短链的默认有效期；显式传 0 表示改为永久。
       payload.expiresIn = Number(el.publicExpirySelect.value) || 0;
     }
 
@@ -3909,8 +4091,9 @@ var qrcode = function() {
     } catch (error) {
       const message = error && error.isApiError ? error.message : '网络开小差了，请稍后再试。';
       if (error && (error.code === 'ADMIN_REQUIRED' || error.code === 'INVALID_PASSWORD' || error.code === 'ADMIN_DISABLED')) {
-        openAdvanced();
-        if (error.code === 'INVALID_PASSWORD' || error.code === 'ADMIN_REQUIRED') el.passwordInput.focus();
+        const sessionMessage = error.code === 'ADMIN_DISABLED' ? error.message : '管理员登录已失效，请重新登录。';
+        endAdminSession();
+        openAdminLogin(sessionMessage);
       }
       if (error && error.code === 'ALIAS_TAKEN') {
         openAdvanced();
@@ -3951,6 +4134,320 @@ var qrcode = function() {
     showToast('已清空本地记录，已生成的短链不受影响。');
   }
 
+  /* ---------- admin session & cloud domain rules ---------- */
+
+  function dialogIsOpen(dialog) {
+    return Boolean(dialog && (dialog.open || dialog.hasAttribute('open')));
+  }
+
+  function syncDialogLock() {
+    const open = dialogIsOpen(el.qrDialog) || dialogIsOpen(el.adminLoginDialog) || dialogIsOpen(el.adminConsoleDialog);
+    document.body.classList.toggle('dialog-open', open);
+  }
+
+  function openDialog(dialog) {
+    if (dialogIsOpen(dialog)) return;
+    if (typeof dialog.showModal === 'function') {
+      try {
+        dialog.showModal();
+      } catch (error) {
+        dialog.setAttribute('open', '');
+      }
+    } else {
+      dialog.setAttribute('open', '');
+    }
+    syncDialogLock();
+  }
+
+  function closeDialog(dialog) {
+    if (!dialogIsOpen(dialog)) return;
+    if (typeof dialog.close === 'function') dialog.close();
+    else dialog.removeAttribute('open');
+    syncDialogLock();
+  }
+
+  function showAdminLoginError(message) {
+    el.adminLoginError.textContent = message || '';
+    el.adminLoginError.hidden = !message;
+  }
+
+  function resetAdminPasswordVisibility() {
+    el.adminPasswordInput.type = 'password';
+    el.adminPasswordToggle.closest('.password-field').classList.remove('is-visible');
+    el.adminPasswordToggle.setAttribute('aria-label', '显示密码');
+    el.adminPasswordToggle.title = '显示或隐藏密码';
+  }
+
+  function applyAdminSessionUI() {
+    const authenticated = Boolean(state.adminCredential);
+    el.adminEntryBtn.classList.toggle('is-authenticated', authenticated);
+    el.adminEntryBtn.setAttribute('aria-label', authenticated ? '打开管理后台' : '管理员登录');
+    el.adminEntryBtn.title = authenticated ? '打开管理后台' : '管理员登录';
+    safeText(el.adminEntryLabel, authenticated ? '管理后台' : '管理员登录');
+    el.advancedToggle.hidden = !authenticated;
+    if (!authenticated) {
+      setAdvanced(false);
+      el.aliasInput.value = '';
+      el.overwriteToggle.checked = false;
+      el.expirySelect.value = '0';
+      el.publicExpirySelect.value = state.publicDefaultExpiry;
+    }
+    syncAdvancedBadge();
+  }
+
+  function renderRuleList(kind, domains) {
+    const whitelist = kind === 'whitelist';
+    const list = whitelist ? el.whitelistList : el.blacklistList;
+    const empty = whitelist ? el.whitelistEmpty : el.blacklistEmpty;
+    list.replaceChildren();
+    if (state.adminRulesLoading) {
+      empty.hidden = false;
+      empty.textContent = '正在读取云端名单…';
+      return;
+    }
+    domains.forEach(function (domain) {
+      const item = document.createElement('li');
+      item.className = 'rule-item';
+      const text = document.createElement('span');
+      text.className = 'rule-domain';
+      text.textContent = domain;
+      const remove = document.createElement('button');
+      remove.type = 'button';
+      remove.className = 'rule-remove';
+      remove.textContent = '×';
+      remove.title = '从' + (whitelist ? '白名单' : '黑名单') + '移除 ' + domain;
+      remove.setAttribute('aria-label', '从' + (whitelist ? '白名单' : '黑名单') + '移除 ' + domain);
+      remove.disabled = state.adminRulesBusy;
+      remove.addEventListener('click', function () {
+        onRuleRemove(kind, domain);
+      });
+      item.appendChild(text);
+      item.appendChild(remove);
+      list.appendChild(item);
+    });
+    empty.hidden = domains.length > 0;
+    empty.textContent = whitelist ? '暂无白名单域名' : '暂无黑名单域名';
+  }
+
+  function renderAdminRules() {
+    renderRuleList('whitelist', state.adminRules.whitelist);
+    renderRuleList('blacklist', state.adminRules.blacklist);
+  }
+
+  function setAdminRulesBusy(busy) {
+    state.adminRulesBusy = busy;
+    el.whitelistInput.disabled = busy;
+    el.blacklistInput.disabled = busy;
+    el.whitelistAddBtn.disabled = busy;
+    el.blacklistAddBtn.disabled = busy;
+    renderAdminRules();
+  }
+
+  function endAdminSession() {
+    state.adminCredential = null;
+    state.adminRules = { whitelist: [], blacklist: [] };
+    state.adminRulesBusy = false;
+    state.adminRulesLoading = false;
+    el.adminPasswordInput.value = '';
+    showAdminLoginError('');
+    resetAdminPasswordVisibility();
+    if (dialogIsOpen(el.adminConsoleDialog)) closeDialog(el.adminConsoleDialog);
+    applyAdminSessionUI();
+    renderAdminRules();
+  }
+
+  function openAdminLogin(message) {
+    if (state.adminCredential) {
+      openAdminConsole();
+      return;
+    }
+    el.adminPasswordInput.value = '';
+    resetAdminPasswordVisibility();
+    showAdminLoginError(message || '');
+    openDialog(el.adminLoginDialog);
+    window.requestAnimationFrame(function () {
+      el.adminPasswordInput.focus();
+    });
+  }
+
+  async function adminFetch(path, options) {
+    const settings = options || {};
+    const headers = { Accept: 'application/json' };
+    if (settings.body) headers['Content-Type'] = 'application/json';
+    if (state.adminCredential) headers.Authorization = 'Bearer ' + state.adminCredential;
+    let response;
+    try {
+      response = await fetch(path, { method: settings.method || 'GET', headers: headers, body: settings.body });
+    } catch (networkError) {
+      const error = new Error('网络连接失败，请检查网络后重试。');
+      error.isApiError = true;
+      error.code = 'NETWORK_ERROR';
+      throw error;
+    }
+    let data = null;
+    try {
+      data = await response.json();
+    } catch (parseError) {
+      data = null;
+    }
+    if (!response.ok || !data || data.ok !== true) {
+      const error = new Error((data && data.error) || '请求失败（' + response.status + '），请稍后再试。');
+      error.isApiError = true;
+      error.code = data && data.code ? data.code : 'HTTP_' + response.status;
+      error.status = response.status;
+      throw error;
+    }
+    return data;
+  }
+
+  function isAdminAuthError(error) {
+    return Boolean(error && (error.code === 'INVALID_PASSWORD' || error.code === 'ADMIN_REQUIRED' || error.code === 'ADMIN_DISABLED'));
+  }
+
+  function expireAdminSession(message) {
+    endAdminSession();
+    openAdminLogin(message || '管理员登录已失效，请重新登录。');
+  }
+
+  async function onAdminLoginSubmit(event) {
+    event.preventDefault();
+    if (el.adminLoginSubmit.disabled) return;
+    const password = el.adminPasswordInput.value;
+    if (!password) {
+      showAdminLoginError('请输入管理员密码。');
+      el.adminPasswordInput.focus();
+      return;
+    }
+    el.adminLoginSubmit.disabled = true;
+    el.adminLoginSubmit.textContent = '验证中…';
+    showAdminLoginError('');
+    try {
+      await adminFetch('/api/admin/login', { method: 'POST', body: JSON.stringify({ password: password }) });
+      state.adminCredential = password;
+      el.adminPasswordInput.value = '';
+      resetAdminPasswordVisibility();
+      showAdminLoginError('');
+      closeDialog(el.adminLoginDialog);
+      applyAdminSessionUI();
+      showToast('管理员登录成功。');
+      openAdminConsole();
+    } catch (error) {
+      if (error && error.code === 'ADMIN_DISABLED') {
+        showAdminLoginError(error.message || '当前站点未启用管理员功能。');
+      } else {
+        showAdminLoginError(error && error.message ? error.message : '登录失败，请稍后再试。');
+      }
+    } finally {
+      el.adminLoginSubmit.disabled = false;
+      el.adminLoginSubmit.textContent = '进入后台';
+    }
+  }
+
+  async function loadAdminRules() {
+    state.adminRulesLoading = true;
+    setAdminRulesBusy(true);
+    try {
+      const data = await adminFetch('/api/admin/settings');
+      state.adminRules = {
+        whitelist: Array.isArray(data.whitelist) ? data.whitelist : [],
+        blacklist: Array.isArray(data.blacklist) ? data.blacklist : [],
+      };
+    } catch (error) {
+      if (isAdminAuthError(error)) {
+        state.adminRulesLoading = false;
+        expireAdminSession(error.message);
+        return;
+      }
+      showToast(error && error.message ? error.message : '读取域名名单失败。', 'error');
+    } finally {
+      state.adminRulesLoading = false;
+      if (state.adminCredential) setAdminRulesBusy(false);
+    }
+  }
+
+  async function openAdminConsole() {
+    if (!state.adminCredential) {
+      openAdminLogin();
+      return;
+    }
+    openDialog(el.adminConsoleDialog);
+    await loadAdminRules();
+  }
+
+  function logoutAdmin(notify) {
+    endAdminSession();
+    if (notify) showToast('已退出管理员登录。');
+  }
+
+  async function persistAdminRules(nextWhitelist, nextBlacklist) {
+    if (state.adminRulesBusy || !state.adminCredential) return false;
+    setAdminRulesBusy(true);
+    try {
+      const data = await adminFetch('/api/admin/settings', {
+        method: 'POST',
+        body: JSON.stringify({ whitelist: nextWhitelist, blacklist: nextBlacklist }),
+      });
+      state.adminRules = {
+        whitelist: Array.isArray(data.whitelist) ? data.whitelist : [],
+        blacklist: Array.isArray(data.blacklist) ? data.blacklist : [],
+      };
+      let message = '域名规则已保存。';
+      if (Array.isArray(data.removedWhitelist) && data.removedWhitelist.length > 0) {
+        message = data.deletedRecords > 0
+          ? '已移出白名单，并立即删除 ' + data.deletedRecords + ' 条相关短链。'
+          : '已移出白名单，该域名下没有需要清除的旧短链。';
+      } else if (Array.isArray(data.addedBlacklist) && data.addedBlacklist.length > 0) {
+        message = data.deletedRecords > 0
+          ? '已加入黑名单，并立即清除 ' + data.deletedRecords + ' 条已有短链。'
+          : '已加入黑名单，该域名及其子域名现在禁止创建短链。';
+      } else if (data.deletedRecords > 0) {
+        message = '域名规则已保存，并立即删除 ' + data.deletedRecords + ' 条相关短链。';
+      }
+      showToast(message);
+      return true;
+    } catch (error) {
+      if (isAdminAuthError(error)) {
+        expireAdminSession(error.code === 'ADMIN_DISABLED' ? error.message : '管理员登录已失效，请重新登录。');
+      } else {
+        showToast(error && error.message ? error.message : '保存域名规则失败。', 'error');
+      }
+      return false;
+    } finally {
+      if (state.adminCredential) setAdminRulesBusy(false);
+    }
+  }
+
+  async function onRuleAdd(kind, event) {
+    event.preventDefault();
+    if (state.adminRulesBusy || !state.adminCredential) return;
+    const whitelist = kind === 'whitelist';
+    const input = whitelist ? el.whitelistInput : el.blacklistInput;
+    const domain = input.value.trim();
+    if (!domain) {
+      showToast('请输入要加入' + (whitelist ? '白名单' : '黑名单') + '的域名。', 'error');
+      input.focus();
+      return;
+    }
+    const nextWhitelist = state.adminRules.whitelist.slice();
+    const nextBlacklist = state.adminRules.blacklist.slice();
+    const target = whitelist ? nextWhitelist : nextBlacklist;
+    if (!target.includes(domain.toLowerCase())) target.push(domain);
+    const saved = await persistAdminRules(nextWhitelist, nextBlacklist);
+    if (saved) input.value = '';
+  }
+
+  async function onRuleRemove(kind, domain) {
+    if (state.adminRulesBusy || !state.adminCredential) return;
+    const whitelist = kind === 'whitelist';
+    const nextWhitelist = whitelist
+      ? state.adminRules.whitelist.filter(function (item) { return item !== domain; })
+      : state.adminRules.whitelist.slice();
+    const nextBlacklist = whitelist
+      ? state.adminRules.blacklist.slice()
+      : state.adminRules.blacklist.filter(function (item) { return item !== domain; });
+    await persistAdminRules(nextWhitelist, nextBlacklist);
+  }
+
   /* ---------- startup ---------- */
 
   async function loadInfo() {
@@ -3982,6 +4479,7 @@ var qrcode = function() {
         defaultOption.textContent = defaultLabel + '（默认）';
         el.publicExpirySelect.value = defaultValue;
         state.publicDefaultExpiry = defaultValue;
+        safeText(el.publicDefaultLabel, defaultLabel);
       }
       if (info.demoMode) {
         el.statusText.textContent = '演示模式 · 即刻可用';
@@ -3996,7 +4494,7 @@ var qrcode = function() {
         el.noticeBar.hidden = true;
       }
       if (info.adminEnabled === false) {
-        el.adminNote.textContent = '当前站点未配置管理密码，自定义后缀与有效期调整暂不可用；公众短链仍使用默认有效期。';
+        el.adminNote.textContent = '当前站点未启用管理员登录，自定义后缀与逐条有效期暂不可用。';
         el.adminNote.classList.add('is-warning');
       }
     } catch (error) {
@@ -4019,16 +4517,59 @@ var qrcode = function() {
       const expanded = el.advancedToggle.getAttribute('aria-expanded') === 'true';
       setAdvanced(!expanded);
     });
-    el.passwordToggle.addEventListener('click', function () {
-      const visible = el.passwordInput.type === 'text';
-      el.passwordInput.type = visible ? 'password' : 'text';
-      el.passwordToggle.closest('.password-field').classList.toggle('is-visible', !visible);
-      el.passwordToggle.setAttribute('aria-label', visible ? '显示密码' : '隐藏密码');
-    });
     el.aliasInput.addEventListener('input', syncAdvancedBadge);
-    el.passwordInput.addEventListener('input', syncAdvancedBadge);
+    el.publicExpirySelect.addEventListener('change', syncAdvancedBadge);
     el.expirySelect.addEventListener('change', syncAdvancedBadge);
     el.overwriteToggle.addEventListener('change', syncAdvancedBadge);
+
+    el.adminEntryBtn.addEventListener('click', function () {
+      if (state.adminCredential) openAdminConsole();
+      else openAdminLogin();
+    });
+    el.adminLoginForm.addEventListener('submit', onAdminLoginSubmit);
+    el.adminPasswordInput.addEventListener('input', function () {
+      showAdminLoginError('');
+    });
+    el.adminPasswordToggle.addEventListener('click', function () {
+      const visible = el.adminPasswordInput.type === 'text';
+      el.adminPasswordInput.type = visible ? 'password' : 'text';
+      el.adminPasswordToggle.closest('.password-field').classList.toggle('is-visible', !visible);
+      el.adminPasswordToggle.setAttribute('aria-label', visible ? '显示密码' : '隐藏密码');
+      el.adminPasswordToggle.title = visible ? '显示密码' : '隐藏密码';
+    });
+    el.adminLoginClose.addEventListener('click', function () {
+      closeDialog(el.adminLoginDialog);
+    });
+    el.adminLoginCancel.addEventListener('click', function () {
+      closeDialog(el.adminLoginDialog);
+    });
+    el.adminLoginDialog.addEventListener('close', function () {
+      if (!state.adminCredential) {
+        el.adminPasswordInput.value = '';
+        resetAdminPasswordVisibility();
+        showAdminLoginError('');
+      }
+      syncDialogLock();
+    });
+    el.adminLoginDialog.addEventListener('click', function (event) {
+      if (event.target === el.adminLoginDialog) closeDialog(el.adminLoginDialog);
+    });
+    el.adminConsoleClose.addEventListener('click', function () {
+      closeDialog(el.adminConsoleDialog);
+    });
+    el.adminConsoleDialog.addEventListener('close', syncDialogLock);
+    el.adminConsoleDialog.addEventListener('click', function (event) {
+      if (event.target === el.adminConsoleDialog) closeDialog(el.adminConsoleDialog);
+    });
+    el.adminLogoutBtn.addEventListener('click', function () {
+      logoutAdmin(true);
+    });
+    el.whitelistForm.addEventListener('submit', function (event) {
+      onRuleAdd('whitelist', event);
+    });
+    el.blacklistForm.addEventListener('submit', function (event) {
+      onRuleAdd('blacklist', event);
+    });
 
     el.shortenForm.addEventListener('submit', onSubmit);
     el.copyBtn.addEventListener('click', onCopyResult);
@@ -4038,9 +4579,7 @@ var qrcode = function() {
     el.clearHistoryBtn.addEventListener('click', onClearHistory);
 
     el.qrClose.addEventListener('click', closeQr);
-    el.qrDialog.addEventListener('close', function () {
-      document.body.classList.remove('dialog-open');
-    });
+    el.qrDialog.addEventListener('close', syncDialogLock);
     el.qrDialog.addEventListener('click', function (event) {
       if (event.target === el.qrDialog) closeQr();
     });
@@ -4060,7 +4599,7 @@ var qrcode = function() {
     renderHistory();
     bindEvents();
     syncClearButton();
-    syncAdvancedBadge();
+    applyAdminSessionUI();
     loadInfo();
   }
 

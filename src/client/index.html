@@ -52,6 +52,11 @@
       <a class="icon-button" href="https://github.com/GWen124/Url-Shorten-Worker" target="_blank" rel="noopener noreferrer" aria-label="在 GitHub 查看项目" title="GitHub">
         <svg viewBox="0 0 24 24" width="19" height="19" fill="currentColor" aria-hidden="true"><path d="M12 .7a11.3 11.3 0 0 0-3.57 22.02c.56.1.77-.25.77-.55v-2.15c-3.14.68-3.8-1.33-3.8-1.33-.51-1.31-1.26-1.66-1.26-1.66-1.03-.7.08-.69.08-.69 1.14.08 1.74 1.17 1.74 1.17 1.01 1.74 2.66 1.24 3.31.95.1-.74.4-1.24.72-1.53-2.51-.29-5.15-1.26-5.15-5.58 0-1.23.44-2.24 1.17-3.03-.12-.29-.51-1.44.11-3 0 0 .95-.3 3.11 1.16a10.8 10.8 0 0 1 5.66 0c2.16-1.46 3.11-1.16 3.11-1.16.62 1.56.23 2.71.11 3 .73.79 1.17 1.8 1.17 3.03 0 4.33-2.65 5.28-5.17 5.57.41.35.77 1.04.77 2.1v3.11c0 .3.2.66.78.55A11.3 11.3 0 0 0 12 .7Z"/></svg>
       </a>
+      <button class="admin-entry" id="adminEntryBtn" type="button" aria-haspopup="dialog" aria-controls="adminLoginDialog" aria-label="管理员登录" title="管理员登录">
+        <svg class="admin-lock-closed" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4.5" y="10.5" width="15" height="10" rx="2.5"/><path d="M8 10.5V7.8a4 4 0 0 1 8 0v2.7M12 14.3v2.4"/></svg>
+        <svg class="admin-unlocked-icon" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4.5" y="10.5" width="15" height="10" rx="2.5"/><path d="M8 10.5V7.8a4 4 0 0 1 7.6-1.8M12 14.3v2.4"/></svg>
+        <span id="adminEntryLabel">管理员登录</span>
+      </button>
       <div class="theme-control">
         <button class="icon-button theme-toggle" id="themeToggle" type="button" aria-label="主题模式：跟随系统" title="主题模式：跟随系统" aria-haspopup="menu" aria-expanded="false" aria-controls="themeMenu">
           <svg class="icon-system" viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="12.5" rx="2.2"/><path d="M8 20h8M12 16.5V20"/></svg>
@@ -140,7 +145,7 @@
             </div>
             <div class="field-meta">
               <span class="field-hint" id="urlHint" aria-live="polite">支持 http:// 与 https:// 链接</span>
-              <button class="advanced-toggle" id="advancedToggle" type="button" aria-expanded="false" aria-controls="advancedPanel">
+              <button class="advanced-toggle" id="advancedToggle" type="button" aria-expanded="false" aria-controls="advancedPanel" hidden>
                 <span>高级选项</span>
                 <span class="advanced-badge" id="advancedBadge" hidden>已设置</span>
                 <svg class="chevron" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
@@ -149,25 +154,15 @@
 
             <div class="advanced-panel" id="advancedPanel" hidden>
               <div class="advanced-inner">
-                <div class="field-group">
-                  <label for="aliasInput">自定义后缀 <span class="label-note">需管理密码</span></label>
+                <div class="field-group field-full">
+                  <label for="aliasInput">自定义后缀 <span class="label-note">可选 · 管理员</span></label>
                   <div class="prefix-field">
                     <span class="prefix" id="shortPrefix" aria-hidden="true">/</span>
                     <input id="aliasInput" name="alias" type="text" placeholder="my-link" maxlength="32" autocomplete="off" autocapitalize="off" spellcheck="false">
                   </div>
                 </div>
-                <div class="field-group">
-                  <label for="passwordInput">管理密码</label>
-                  <div class="password-field">
-                    <input id="passwordInput" name="password" type="password" placeholder="输入管理密码" maxlength="256" autocomplete="off">
-                    <button class="password-toggle" id="passwordToggle" type="button" aria-label="显示密码" title="显示或隐藏密码">
-                      <svg class="eye-open" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12Z"/><circle cx="12" cy="12" r="3"/></svg>
-                      <svg class="eye-closed" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3l18 18M10.6 6.1A9.8 9.8 0 0 1 12 6c6 0 9.5 6 9.5 6a15 15 0 0 1-2.2 3M6.2 7.4A15.7 15.7 0 0 0 2.5 12S6 18 12 18c1.2 0 2.3-.2 3.3-.6M9.9 9.9a3 3 0 0 0 4.2 4.2"/></svg>
-                    </button>
-                  </div>
-                </div>
                 <div class="field-group field-full">
-                  <label for="publicExpirySelect">公众短链有效期 <span class="label-note">默认 3 天 · 修改需管理密码</span></label>
+                  <label for="publicExpirySelect">本条公众短链有效期 <span class="label-note">默认 3 天 · 不填后缀时生效</span></label>
                   <div class="select-wrap is-disabled">
                     <select id="publicExpirySelect" disabled>
                       <option value="259200" selected>3 天（默认）</option>
@@ -182,7 +177,7 @@
                   </div>
                 </div>
                 <div class="field-group field-full">
-                  <label for="expirySelect">自定义后缀有效期 <span class="label-note">默认永久 · 需管理密码</span></label>
+                  <label for="expirySelect">自定义后缀有效期 <span class="label-note">默认永久 · 填写后缀后生效</span></label>
                   <div class="select-wrap is-disabled">
                     <select id="expirySelect" name="expiresIn" disabled>
                       <option value="0">永久有效（默认）</option>
@@ -201,7 +196,7 @@
                   <span class="checkbox-box" aria-hidden="true"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg></span>
                   <span>若后缀已存在，覆盖原链接</span>
                 </label>
-                <p class="advanced-note field-full" id="adminNote">公众短链默认 3 天；填写管理密码后，可调整两类短链的有效期并使用自定义后缀。</p>
+                <p class="advanced-note field-full" id="adminNote">管理员模式已开启：可设置自定义后缀，并为此条短链单独选择有效期。</p>
               </div>
             </div>
 
@@ -213,6 +208,11 @@
               </span>
             </button>
           </form>
+
+          <p class="public-policy" id="publicPolicyNote">
+            <span class="public-policy-dot" aria-hidden="true"></span>
+            <span>普通短链默认 <strong id="publicDefaultLabel">3 天</strong> · 白名单域名永久有效</span>
+          </p>
 
           <div class="notice-bar" id="noticeBar" hidden>
             <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 7.7v.2"/></svg>
@@ -289,6 +289,93 @@
         <button class="qr-button" id="qrCopy" type="button">
           <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2.4"/><path d="M5 15H4.5A1.5 1.5 0 0 1 3 13.5v-9A1.5 1.5 0 0 1 4.5 3h9A1.5 1.5 0 0 1 15 4.5V5"/></svg>
           复制链接
+        </button>
+      </div>
+    </div>
+  </dialog>
+
+  <dialog class="admin-dialog" id="adminLoginDialog" aria-labelledby="adminLoginTitle">
+    <div class="admin-login-sheet">
+      <button class="qr-close" id="adminLoginClose" type="button" aria-label="关闭管理员登录窗口">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>
+      </button>
+      <p class="qr-kicker">ADMIN ACCESS</p>
+      <h3 id="adminLoginTitle">管理员登录</h3>
+      <p class="admin-intro">输入管理密码后进入后台，管理自定义后缀、有效期与域名名单。</p>
+      <form class="admin-login-form" id="adminLoginForm" novalidate autocomplete="off">
+        <label for="adminPasswordInput">管理密码</label>
+        <div class="password-field">
+          <input id="adminPasswordInput" name="admin-password" type="password" placeholder="输入管理员密码" maxlength="256" autocomplete="off" required>
+          <button class="password-toggle" id="adminPasswordToggle" type="button" aria-label="显示密码" title="显示或隐藏密码">
+            <svg class="eye-open" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12Z"/><circle cx="12" cy="12" r="3"/></svg>
+            <svg class="eye-closed" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3l18 18M10.6 6.1A9.8 9.8 0 0 1 12 6c6 0 9.5 6 9.5 6a15 15 0 0 1-2.2 3M6.2 7.4A15.7 15.7 0 0 0 2.5 12S6 18 12 18c1.2 0 2.3-.2 3.3-.6M9.9 9.9a3 3 0 0 0 4.2 4.2"/></svg>
+          </button>
+        </div>
+        <p class="admin-error" id="adminLoginError" role="alert" hidden></p>
+        <div class="admin-login-actions">
+          <button class="admin-button admin-button-ghost" id="adminLoginCancel" type="button">取消</button>
+          <button class="admin-button admin-button-primary" id="adminLoginSubmit" type="submit">进入后台</button>
+        </div>
+      </form>
+    </div>
+  </dialog>
+
+  <dialog class="admin-dialog admin-console-dialog" id="adminConsoleDialog" aria-labelledby="adminConsoleTitle">
+    <div class="admin-console-sheet">
+      <div class="admin-console-head">
+        <div>
+          <p class="qr-kicker">ADMIN CONSOLE / 云端设置</p>
+          <h3 id="adminConsoleTitle">域名访问规则</h3>
+          <p class="admin-console-sub">名单保存在 Cloudflare KV，所有设备立即生效。</p>
+        </div>
+        <button class="qr-close admin-console-close" id="adminConsoleClose" type="button" aria-label="关闭管理后台">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>
+        </button>
+      </div>
+
+      <section class="rule-card" aria-labelledby="whitelistTitle">
+        <div class="rule-head">
+          <span class="rule-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l7 3v5.4c0 4.3-2.8 7.8-7 9.6-4.2-1.8-7-5.3-7-9.6V6l7-3Z"/><path d="m8.7 12 2.2 2.2 4.4-4.6"/></svg>
+          </span>
+          <div>
+            <h4 id="whitelistTitle">白名单 <span>永久有效</span></h4>
+            <p>命中的域名及其子域名生成的短链永久有效；移除域名会立即删除该域名下已有的全部短链记录。</p>
+          </div>
+        </div>
+        <form class="rule-add-form" id="whitelistForm" novalidate autocomplete="off">
+          <label class="sr-only" for="whitelistInput">添加白名单域名</label>
+          <input class="rule-input" id="whitelistInput" type="text" placeholder="例如：example.com" maxlength="300" autocapitalize="off" spellcheck="false">
+          <button class="rule-add-button" id="whitelistAddBtn" type="submit">加入白名单</button>
+        </form>
+        <ul class="rule-list" id="whitelistList" aria-live="polite"></ul>
+        <p class="rule-empty" id="whitelistEmpty">暂无白名单域名</p>
+      </section>
+
+      <section class="rule-card" aria-labelledby="blacklistTitle">
+        <div class="rule-head">
+          <span class="rule-icon rule-icon-inverse" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/><path d="m6 6 12 12"/></svg>
+          </span>
+          <div>
+            <h4 id="blacklistTitle">黑名单 <span>禁止访问</span></h4>
+            <p>命中的域名及其子域名不允许创建短链；加入黑名单后，指向这些域名的已有短链也会立即失效并清除。</p>
+          </div>
+        </div>
+        <form class="rule-add-form" id="blacklistForm" novalidate autocomplete="off">
+          <label class="sr-only" for="blacklistInput">添加黑名单域名</label>
+          <input class="rule-input" id="blacklistInput" type="text" placeholder="例如：spam.example" maxlength="300" autocapitalize="off" spellcheck="false">
+          <button class="rule-add-button" id="blacklistAddBtn" type="submit">加入黑名单</button>
+        </form>
+        <ul class="rule-list" id="blacklistList" aria-live="polite"></ul>
+        <p class="rule-empty" id="blacklistEmpty">暂无黑名单域名</p>
+      </section>
+
+      <p class="admin-console-note">同一域名不能同时加入两个名单。名单首次保存后会复制到云端并以此处为准，之后修改环境变量不再覆盖云端名单。</p>
+      <div class="admin-console-footer">
+        <button class="admin-button admin-button-ghost admin-logout-button" id="adminLogoutBtn" type="button">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 4H5.5A1.5 1.5 0 0 0 4 5.5v13A1.5 1.5 0 0 0 5.5 20H10M15 8l4 4-4 4M19 12H9"/></svg>
+          退出管理员登录
         </button>
       </div>
     </div>
