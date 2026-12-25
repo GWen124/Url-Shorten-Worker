@@ -311,6 +311,48 @@
         <p class="public-ttl-status" id="publicTtlStatus">当前生效：读取中…</p>
       </section>
 
+      <section class="rule-card limits-card" aria-labelledby="publicLimitTitle">
+        <div class="rule-head">
+          <span class="rule-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h10M18 7h2M4 17h2M10 17h10M4 12h4M12 12h8"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/><circle cx="10" cy="12" r="2"/></svg>
+          </span>
+          <div>
+            <h4 id="publicLimitTitle">公开创建限制 <span>后台可调</span></h4>
+            <p>只限制公众通道，管理员后台始终不受限制。全站额度按北京时间每日 0 点重置；填 0 表示不限制该项。</p>
+          </div>
+        </div>
+        <form class="limit-form" id="publicLimitForm" novalidate>
+          <label class="checkbox-row limit-toggle" for="publicCreateEnabledToggle">
+            <input id="publicCreateEnabledToggle" type="checkbox" checked>
+            <span class="checkbox-box" aria-hidden="true"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg></span>
+            <span>允许公众创建短链（关闭后仅管理员后台可以创建）</span>
+          </label>
+          <div class="limit-grid">
+            <label class="limit-field" for="publicDailyLimit">
+              <span>全站每日上限</span>
+              <span class="limit-input-wrap"><input id="publicDailyLimit" type="number" min="0" max="1000000" step="1" value="300" inputmode="numeric"><em>条 / 天</em></span>
+            </label>
+            <label class="limit-field" for="publicMaxUrlLength">
+              <span>公众链接最大长度</span>
+              <span class="limit-input-wrap"><input id="publicMaxUrlLength" type="number" min="256" max="4096" step="1" value="1024" inputmode="numeric"><em>字符</em></span>
+            </label>
+            <label class="limit-field" for="publicIpHourLimit">
+              <span>每 IP 每小时上限</span>
+              <span class="limit-input-wrap"><input id="publicIpHourLimit" type="number" min="0" max="10000" step="1" value="10" inputmode="numeric"><em>条 / 小时</em></span>
+            </label>
+            <label class="limit-field" for="publicIpDayLimit">
+              <span>每 IP 每日上限</span>
+              <span class="limit-input-wrap"><input id="publicIpDayLimit" type="number" min="0" max="10000" step="1" value="30" inputmode="numeric"><em>条 / 天</em></span>
+            </label>
+          </div>
+          <p class="admin-error admin-create-error" id="adminLimitError" role="alert" hidden></p>
+          <div class="limit-footer">
+            <p class="limit-usage" id="publicUsageStatus">今日公众已创建：读取中…</p>
+            <button class="admin-button admin-button-primary" id="adminLimitSaveBtn" type="submit">保存创建限制</button>
+          </div>
+        </form>
+      </section>
+
       <section class="creator-card" aria-labelledby="adminCreateTitle">
         <div class="rule-head">
           <span class="rule-icon" aria-hidden="true">
@@ -359,6 +401,26 @@
             <button class="admin-button admin-button-primary admin-create-button" id="adminCreateBtn" type="submit">生成管理员短链</button>
           </div>
         </form>
+      </section>
+
+      <section class="rule-card permanent-card" aria-labelledby="permanentTitle">
+        <div class="rule-head">
+          <span class="rule-icon rule-icon-inverse" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M9.5 14.5a4.2 4.2 0 0 0 6 0l2.2-2.2a4.2 4.2 0 0 0-6-6l-1.2 1.2"/><path d="M14.5 9.5a4.2 4.2 0 0 0-6 0l-2.2 2.2a4.2 4.2 0 0 0 6 6l1.2-1.2"/></svg>
+          </span>
+          <div>
+            <h4 id="permanentTitle">永久链接 <span id="permanentCount">0 条</span></h4>
+            <p>列出当前永不过期的短链。单条删除立即失效；一键清除会删除全部永久短链，但保留白名单、黑名单与默认有效期规则。</p>
+          </div>
+        </div>
+        <div class="permanent-toolbar">
+          <label class="sr-only" for="permanentSearchInput">搜索永久链接</label>
+          <input class="rule-input" id="permanentSearchInput" type="search" placeholder="搜索短后缀或目标网址…" autocomplete="off" spellcheck="false">
+          <button class="rule-add-button permanent-clear-button" id="permanentClearBtn" type="button" disabled>清除全部永久链接</button>
+        </div>
+        <p class="admin-error admin-create-error" id="adminPermanentError" role="alert" hidden></p>
+        <ul class="permanent-list" id="permanentList" aria-live="polite"></ul>
+        <p class="rule-empty" id="permanentEmpty">暂无永久链接</p>
       </section>
 
       <section class="rule-card" aria-labelledby="whitelistTitle">

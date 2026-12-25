@@ -77,6 +77,21 @@
     publicTtlSelect: $('publicTtlSelect'),
     publicTtlSaveBtn: $('publicTtlSaveBtn'),
     publicTtlStatus: $('publicTtlStatus'),
+    publicLimitForm: $('publicLimitForm'),
+    publicCreateEnabledToggle: $('publicCreateEnabledToggle'),
+    publicDailyLimit: $('publicDailyLimit'),
+    publicMaxUrlLength: $('publicMaxUrlLength'),
+    publicIpHourLimit: $('publicIpHourLimit'),
+    publicIpDayLimit: $('publicIpDayLimit'),
+    adminLimitError: $('adminLimitError'),
+    adminLimitSaveBtn: $('adminLimitSaveBtn'),
+    publicUsageStatus: $('publicUsageStatus'),
+    permanentSearchInput: $('permanentSearchInput'),
+    permanentClearBtn: $('permanentClearBtn'),
+    permanentCount: $('permanentCount'),
+    permanentList: $('permanentList'),
+    permanentEmpty: $('permanentEmpty'),
+    adminPermanentError: $('adminPermanentError'),
     whitelistForm: $('whitelistForm'),
     whitelistInput: $('whitelistInput'),
     whitelistAddBtn: $('whitelistAddBtn'),
@@ -98,15 +113,22 @@
     qrUrl: '',
     loading: false,
     maxUrlLength: DEFAULT_MAX_URL_LENGTH,
+    publicMaxUrlLength: 1024,
+    publicCreateDisabled: false,
     publicDefaultExpiry: '259200',
     adminCredential: null,
     adminRules: { whitelist: [], blacklist: [] },
     adminRulesBusy: false,
     adminRulesLoading: false,
     adminCreating: false,
+    adminLimits: { enabled: true, daily: 300, ipHour: 10, ipDay: 30, maxUrl: 1024 },
+    permanentLinks: [],
+    adminPermanentBusy: false,
+    adminPermanentLoading: false,
   };
 
   let copyResetTimer = 0;
+  let permanentConfirmTimer = 0;
   let pasteResetTimer = 0;
   let hintResetTimer = 0;
 
@@ -420,17 +442,18 @@
 
   function setLoading(loading) {
     state.loading = loading;
-    el.submitBtn.disabled = loading;
+    el.submitBtn.disabled = loading || state.publicCreateDisabled;
     el.submitBtn.classList.toggle('is-loading', loading);
     el.submitBtn.setAttribute('aria-busy', loading ? 'true' : 'false');
-    el.submitLabel.textContent = loading ? '正在缩短…' : '生成短链';
+    el.submitLabel.textContent = loading ? '正在缩短…' : (state.publicCreateDisabled ? '公众创建已暂停' : '生成短链');
     el.submitArrow.hidden = loading;
     el.spinner.hidden = !loading;
   }
 
-  function validateUrl(value) {
+  function validateUrl(value, maxLength) {
     if (!value) return '请先输入要缩短的链接。';
-    if (value.length > state.maxUrlLength) return '链接过长，最多支持 ' + state.maxUrlLength + ' 个字符。';
+    const limit = Number.isFinite(maxLength) ? maxLength : state.maxUrlLength;
+    if (value.length > limit) return '链接过长，最多支持 ' + limit + ' 个字符。';
     let parsed;
     try {
       parsed = new URL(value);
@@ -767,7 +790,7 @@
     event.preventDefault();
     if (state.loading) return;
     const raw = el.urlInput.value.trim();
-    const problem = validateUrl(raw);
+    const problem = validateUrl(raw, state.publicMaxUrlLength);
     if (problem) {
       setHint(problem, 'error');
       shakeUrlField();
@@ -808,6 +831,10 @@
       handleSuccess(data);
     } catch (error) {
       const message = error && error.isApiError ? error.message : '网络开小差了，请稍后再试。';
+      if (error && error.code === 'PUBLIC_CREATE_DISABLED') {
+        state.publicCreateDisabled = true;
+        el.statusText.textContent = '公众创建暂已暂停';
+      }
       setHint(message, 'error');
       showToast(message, 'error');
     } finally {
@@ -906,6 +933,213 @@
     el.adminCreateBtn.textContent = busy ? '正在生成…' : '生成管理员短链';
   }
 
+  function showAdminLimitError(message) {
+    el.adminLimitError.textContent = message || '';
+    el.adminLimitError.hidden = !message;
+  }
+
+  function applyPublicAvailability(enabled) {
+    state.publicCreateDisabled = !enabled;
+    if (!enabled) {
+      el.statusText.textContent = '公众创建暂已暂停';
+    } else if (state.info && state.info.demoMode) {
+      el.statusText.textContent = '演示模式 · 即刻可用';
+    } else if (state.info) {
+      el.statusText.textContent = '服务在线 · 即刻可用';
+    }
+    setLoading(state.loading);
+  }
+
+  function applyAdminLimits(data) {
+    if (typeof data.publicCreateEnabled === 'boolean') state.adminLimits.enabled = data.publicCreateEnabled;
+    if (Number.isFinite(data.publicDailyLimit)) state.adminLimits.daily = data.publicDailyLimit;
+    if (Number.isFinite(data.publicIpHourLimit)) state.adminLimits.ipHour = data.publicIpHourLimit;
+    if (Number.isFinite(data.publicIpDayLimit)) state.adminLimits.ipDay = data.publicIpDayLimit;
+    if (Number.isFinite(data.publicMaxUrlLength)) state.adminLimits.maxUrl = data.publicMaxUrlLength;
+    const used = Number.isFinite(data.publicDailyUsed) ? data.publicDailyUsed : 0;
+    state.adminLimits.used = used;
+    if (Number.isFinite(data.maxUrlLength) && data.maxUrlLength > 0) {
+      state.maxUrlLength = data.maxUrlLength;
+      el.adminUrlInput.maxLength = data.maxUrlLength;
+    }
+    el.publicCreateEnabledToggle.checked = state.adminLimits.enabled;
+    el.publicDailyLimit.value = String(state.adminLimits.daily);
+    el.publicMaxUrlLength.max = String(state.maxUrlLength);
+    el.publicMaxUrlLength.value = String(state.adminLimits.maxUrl);
+    el.publicIpHourLimit.value = String(state.adminLimits.ipHour);
+    el.publicIpDayLimit.value = String(state.adminLimits.ipDay);
+    const limitText = state.adminLimits.daily > 0 ? '全站每日上限 ' + state.adminLimits.daily + ' 条' : '全站每日不限量';
+    safeText(el.publicUsageStatus, '今日公众已创建：' + used + ' 条 · ' + limitText + '（北京时间 0 点重置）');
+    state.publicMaxUrlLength = state.adminLimits.maxUrl;
+    el.urlInput.maxLength = state.publicMaxUrlLength;
+    applyPublicAvailability(state.adminLimits.enabled);
+  }
+
+  function formatPermanentTimestamp(timestamp) {
+    if (!Number.isFinite(timestamp) || timestamp <= 0) return '创建时间未知';
+    const date = new Date(timestamp);
+    if (Number.isNaN(date.getTime())) return '创建时间未知';
+    const pad = function (value) { return String(value).padStart(2, '0'); };
+    return date.getFullYear() + '-' + pad(date.getMonth() + 1) + '-' + pad(date.getDate()) + ' ' + pad(date.getHours()) + ':' + pad(date.getMinutes());
+  }
+
+  function permanentSourceLabel(source) {
+    if (source === 'whitelist') return '白名单永久';
+    if (source === 'admin') return '管理员创建';
+    if (source === 'config') return '公众永久设置';
+    if (source === 'legacy') return '历史遗留';
+    return '永久有效';
+  }
+
+  function showAdminPermanentError(message) {
+    el.adminPermanentError.textContent = message || '';
+    el.adminPermanentError.hidden = !message;
+  }
+
+  function resetPermanentConfirm() {
+    window.clearTimeout(permanentConfirmTimer);
+    delete el.permanentClearBtn.dataset.confirm;
+    el.permanentClearBtn.classList.remove('is-confirming');
+    el.permanentClearBtn.textContent = '清除全部永久链接';
+  }
+
+  function renderPermanentLinks() {
+    const links = state.permanentLinks;
+    const query = el.permanentSearchInput.value.trim().toLowerCase();
+    const filtered = query ? links.filter(function (item) {
+      return String(item.alias || '').toLowerCase().includes(query) || String(item.url || '').toLowerCase().includes(query);
+    }) : links;
+    el.permanentCount.textContent = links.length + ' 条';
+    el.permanentList.replaceChildren();
+    if (state.adminPermanentLoading) {
+      el.permanentCount.textContent = '读取中…';
+      el.permanentEmpty.hidden = false;
+      el.permanentEmpty.textContent = '正在读取永久链接…';
+      el.permanentClearBtn.disabled = true;
+      resetPermanentConfirm();
+      return;
+    }
+    filtered.forEach(function (item) {
+      const row = document.createElement('li');
+      row.className = 'permanent-item';
+      const main = document.createElement('div');
+      main.className = 'permanent-main';
+      const alias = document.createElement('span');
+      alias.className = 'permanent-alias';
+      alias.textContent = '/' + item.alias;
+      const url = document.createElement('span');
+      url.className = 'permanent-url';
+      url.textContent = item.url;
+      url.title = item.url;
+      const meta = document.createElement('div');
+      meta.className = 'permanent-meta';
+      const source = document.createElement('span');
+      source.className = 'permanent-tag';
+      source.textContent = permanentSourceLabel(item.source);
+      const created = document.createElement('span');
+      created.textContent = formatPermanentTimestamp(item.createdAt);
+      meta.appendChild(source);
+      meta.appendChild(created);
+      main.appendChild(alias);
+      main.appendChild(url);
+      main.appendChild(meta);
+      const remove = document.createElement('button');
+      remove.type = 'button';
+      remove.className = 'permanent-delete';
+      remove.textContent = state.adminPermanentBusy ? '处理中…' : '删除';
+      remove.disabled = state.adminPermanentBusy;
+      remove.setAttribute('aria-label', '删除永久短链 ' + item.alias);
+      remove.addEventListener('click', function () { onPermanentDelete(item.alias); });
+      row.appendChild(main);
+      row.appendChild(remove);
+      el.permanentList.appendChild(row);
+    });
+    el.permanentEmpty.hidden = filtered.length > 0;
+    el.permanentEmpty.textContent = links.length === 0 ? '暂无永久链接' : '没有匹配的永久链接';
+    el.permanentClearBtn.disabled = state.adminPermanentBusy || links.length === 0;
+    if (links.length === 0) resetPermanentConfirm();
+  }
+
+  function setAdminPermanentBusy(busy) {
+    state.adminPermanentBusy = busy;
+    renderPermanentLinks();
+  }
+
+  async function loadPermanentLinks() {
+    state.adminPermanentLoading = true;
+    renderPermanentLinks();
+    try {
+      const data = await adminFetch('/api/admin/permanent');
+      state.permanentLinks = Array.isArray(data.items) ? data.items.slice().sort(function (a, b) { return (b.createdAt || 0) - (a.createdAt || 0); }) : [];
+    } catch (error) {
+      if (isAdminAuthError(error)) {
+        state.adminPermanentLoading = false;
+        expireAdminSession(error.message);
+        return;
+      }
+      state.permanentLinks = [];
+      showAdminPermanentError(error && error.message ? error.message : '读取永久链接失败，请稍后重试。');
+    } finally {
+      state.adminPermanentLoading = false;
+      if (state.adminCredential) renderPermanentLinks();
+    }
+  }
+
+  async function onPermanentDelete(alias) {
+    if (state.adminPermanentBusy || !state.adminCredential) return;
+    resetPermanentConfirm();
+    showAdminPermanentError('');
+    setAdminPermanentBusy(true);
+    try {
+      const data = await adminFetch('/api/admin/permanent', { method: 'POST', body: JSON.stringify({ action: 'delete', alias: alias }) });
+      state.permanentLinks = state.permanentLinks.filter(function (item) { return item.alias !== alias; });
+      showToast(data.deleted ? '已删除永久短链 /' + alias + '，立即失效。' : '该永久短链已不存在，列表已更新。');
+    } catch (error) {
+      if (isAdminAuthError(error)) {
+        expireAdminSession(error.code === 'ADMIN_DISABLED' ? error.message : '管理员登录已失效，请重新登录。');
+      } else {
+        showAdminPermanentError(error && error.message ? error.message : '删除永久短链失败，请稍后重试。');
+      }
+    } finally {
+      setAdminPermanentBusy(false);
+    }
+  }
+
+  async function clearAllPermanentLinks() {
+    if (state.adminPermanentBusy || !state.adminCredential || state.permanentLinks.length === 0) return;
+    resetPermanentConfirm();
+    showAdminPermanentError('');
+    setAdminPermanentBusy(true);
+    try {
+      const data = await adminFetch('/api/admin/permanent', { method: 'POST', body: JSON.stringify({ action: 'clear', confirm: true }) });
+      const deleted = Number.isFinite(data.deletedRecords) ? data.deletedRecords : state.permanentLinks.length;
+      state.permanentLinks = [];
+      showToast('已清除全部永久短链，共删除 ' + deleted + ' 条。');
+    } catch (error) {
+      if (isAdminAuthError(error)) {
+        expireAdminSession(error.code === 'ADMIN_DISABLED' ? error.message : '管理员登录已失效，请重新登录。');
+      } else {
+        showAdminPermanentError(error && error.message ? error.message : '清除永久短链失败，请稍后重试。');
+      }
+    } finally {
+      setAdminPermanentBusy(false);
+    }
+  }
+
+  function onPermanentClearClick() {
+    if (state.adminPermanentBusy || state.adminPermanentLoading || state.permanentLinks.length === 0) return;
+    const button = el.permanentClearBtn;
+    if (button.dataset.confirm === 'true') {
+      clearAllPermanentLinks();
+      return;
+    }
+    button.dataset.confirm = 'true';
+    button.classList.add('is-confirming');
+    button.textContent = '再次点击确认清除全部';
+    window.clearTimeout(permanentConfirmTimer);
+    permanentConfirmTimer = window.setTimeout(resetPermanentConfirm, 5000);
+  }
+
   function renderPublicTtlControl(seconds, milliseconds) {
     const normalizedSeconds = Number.isFinite(seconds) && seconds >= 0 ? Math.floor(seconds) : 0;
     const normalizedMs = Number.isFinite(milliseconds) && milliseconds >= 0 ? milliseconds : normalizedSeconds * 1000;
@@ -982,6 +1216,12 @@
     el.blacklistAddBtn.disabled = busy;
     el.publicTtlSelect.disabled = busy;
     el.publicTtlSaveBtn.disabled = busy;
+    el.publicCreateEnabledToggle.disabled = busy;
+    el.publicDailyLimit.disabled = busy;
+    el.publicMaxUrlLength.disabled = busy;
+    el.publicIpHourLimit.disabled = busy;
+    el.publicIpDayLimit.disabled = busy;
+    el.adminLimitSaveBtn.disabled = busy;
     renderAdminRules();
   }
 
@@ -990,12 +1230,19 @@
     state.adminRules = { whitelist: [], blacklist: [] };
     state.adminRulesBusy = false;
     state.adminRulesLoading = false;
+    state.adminPermanentBusy = false;
+    state.adminPermanentLoading = false;
+    state.permanentLinks = [];
     el.adminPasswordInput.value = '';
     showAdminLoginError('');
+    showAdminLimitError('');
+    showAdminPermanentError('');
+    resetPermanentConfirm();
     resetAdminPasswordVisibility();
     if (dialogIsOpen(el.adminConsoleDialog)) closeDialog(el.adminConsoleDialog);
     applyAdminSessionUI();
     renderAdminRules();
+    renderPermanentLinks();
   }
 
   function openAdminLogin(message) {
@@ -1097,13 +1344,15 @@
       if (Number.isFinite(data.publicTtlSeconds) && data.publicTtlSeconds >= 0) {
         renderPublicTtlControl(data.publicTtlSeconds, Number.isFinite(data.publicTtlMs) ? data.publicTtlMs : data.publicTtlSeconds * 1000);
       }
+      applyAdminLimits(data);
+      showAdminLimitError('');
     } catch (error) {
       if (isAdminAuthError(error)) {
         state.adminRulesLoading = false;
         expireAdminSession(error.message);
         return;
       }
-      showToast(error && error.message ? error.message : '读取域名名单失败。', 'error');
+      showToast(error && error.message ? error.message : '读取管理员设置失败。', 'error');
     } finally {
       state.adminRulesLoading = false;
       if (state.adminCredential) setAdminRulesBusy(false);
@@ -1119,15 +1368,18 @@
     el.adminUrlInput.maxLength = state.maxUrlLength;
     showAdminCreateError('');
     syncExpiryControls();
+    showAdminLimitError('');
+    showAdminPermanentError('');
     openDialog(el.adminConsoleDialog);
     await loadAdminRules();
+    if (state.adminCredential) await loadPermanentLinks();
   }
 
   async function onAdminCreateSubmit(event) {
     event.preventDefault();
     if (state.adminCreating || !state.adminCredential) return;
     const raw = el.adminUrlInput.value.trim();
-    const problem = validateUrl(raw);
+    const problem = validateUrl(raw, state.maxUrlLength);
     if (problem) {
       showAdminCreateError(problem);
       el.adminUrlInput.focus();
@@ -1168,14 +1420,24 @@
     if (notify) showToast('已退出管理员登录。');
   }
 
-  async function persistAdminRules(nextWhitelist, nextBlacklist, nextPublicTtlSeconds, context) {
+  async function persistAdminRules(nextWhitelist, nextBlacklist, nextPublicTtlSeconds, context, nextLimits) {
     if (state.adminRulesBusy || !state.adminCredential) return false;
     setAdminRulesBusy(true);
     try {
       const ttlSeconds = nextPublicTtlSeconds === undefined ? Number(state.publicDefaultExpiry) : nextPublicTtlSeconds;
+      const limits = nextLimits || state.adminLimits;
       const data = await adminFetch('/api/admin/settings', {
         method: 'POST',
-        body: JSON.stringify({ whitelist: nextWhitelist, blacklist: nextBlacklist, publicTtlSeconds: ttlSeconds }),
+        body: JSON.stringify({
+          whitelist: nextWhitelist,
+          blacklist: nextBlacklist,
+          publicTtlSeconds: ttlSeconds,
+          publicCreateEnabled: limits.enabled,
+          publicDailyLimit: limits.daily,
+          publicIpHourLimit: limits.ipHour,
+          publicIpDayLimit: limits.ipDay,
+          publicMaxUrlLength: limits.maxUrl,
+        }),
       });
       state.adminRules = {
         whitelist: Array.isArray(data.whitelist) ? data.whitelist : [],
@@ -1184,10 +1446,16 @@
       if (Number.isFinite(data.publicTtlSeconds) && data.publicTtlSeconds >= 0) {
         renderPublicTtlControl(data.publicTtlSeconds, Number.isFinite(data.publicTtlMs) ? data.publicTtlMs : data.publicTtlSeconds * 1000);
       }
+      applyAdminLimits(data);
       let message = '管理员设置已保存。';
       if (context === 'ttl') {
         const label = Number.isFinite(data.publicTtlMs) && data.publicTtlMs > 0 ? formatDurationShort(data.publicTtlMs) : '永久有效';
         message = '公众短链默认有效期已更新为 ' + label + '，所有新生成的普通短链立即生效。';
+      } else if (context === 'limits') {
+        showAdminLimitError('');
+        message = data.publicCreateEnabled === false
+          ? '公开创建限制已保存，公众创建已暂停，管理员后台不受影响。'
+          : '公开创建限制已保存，新的公众请求立即按新规则执行。';
       } else if (Array.isArray(data.removedWhitelist) && data.removedWhitelist.length > 0) {
         message = data.deletedRecords > 0
           ? '已移出白名单，并立即删除 ' + data.deletedRecords + ' 条相关短链。'
@@ -1199,13 +1467,16 @@
       } else if (data.deletedRecords > 0) {
         message = '域名规则已保存，并立即删除 ' + data.deletedRecords + ' 条相关短链。';
       }
+      if (data.deletedRecords > 0) await loadPermanentLinks();
       showToast(message);
       return true;
     } catch (error) {
       if (isAdminAuthError(error)) {
         expireAdminSession(error.code === 'ADMIN_DISABLED' ? error.message : '管理员登录已失效，请重新登录。');
+      } else if (context === 'limits') {
+        showAdminLimitError(error && error.message ? error.message : '保存创建限制失败，请稍后再试。');
       } else {
-        showToast(error && error.message ? error.message : '保存域名规则失败。', 'error');
+        showToast(error && error.message ? error.message : '保存管理员设置失败。', 'error');
       }
       return false;
     } finally {
@@ -1218,6 +1489,20 @@
     if (state.adminRulesBusy || !state.adminCredential) return;
     const seconds = Number(el.publicTtlSelect.value) || 0;
     await persistAdminRules(state.adminRules.whitelist.slice(), state.adminRules.blacklist.slice(), seconds, 'ttl');
+  }
+
+  async function onPublicLimitSubmit(event) {
+    event.preventDefault();
+    if (state.adminRulesBusy || !state.adminCredential) return;
+    showAdminLimitError('');
+    const limits = {
+      enabled: el.publicCreateEnabledToggle.checked,
+      daily: el.publicDailyLimit.value.trim(),
+      ipHour: el.publicIpHourLimit.value.trim(),
+      ipDay: el.publicIpDayLimit.value.trim(),
+      maxUrl: el.publicMaxUrlLength.value.trim(),
+    };
+    await persistAdminRules(state.adminRules.whitelist.slice(), state.adminRules.blacklist.slice(), undefined, 'limits', limits);
   }
 
   async function onRuleAdd(kind, event) {
@@ -1262,8 +1547,13 @@
       state.info = info;
       if (Number.isFinite(info.maxUrlLength) && info.maxUrlLength > 0) {
         state.maxUrlLength = info.maxUrlLength;
-        el.urlInput.maxLength = info.maxUrlLength;
+        el.adminUrlInput.maxLength = info.maxUrlLength;
       }
+      if (Number.isFinite(info.publicMaxUrlLength) && info.publicMaxUrlLength > 0) {
+        state.publicMaxUrlLength = info.publicMaxUrlLength;
+        el.publicMaxUrlLength.max = String(state.maxUrlLength);
+      }
+      el.urlInput.maxLength = state.publicMaxUrlLength;
       if (Number.isFinite(info.defaultTtlMs) && info.defaultTtlMs >= 0) {
         renderPublicTtlControl(Math.floor(info.defaultTtlMs / 1000), info.defaultTtlMs);
       }
@@ -1279,8 +1569,9 @@
         el.statusText.textContent = '服务在线 · 即刻可用';
         el.noticeBar.hidden = true;
       }
+      applyPublicAvailability(info.publicCreateEnabled !== false);
       if (info.adminEnabled === false) {
-        el.adminNote.textContent = '当前站点未启用管理员登录，自定义后缀与逐条有效期暂不可用。';
+        el.adminNote.textContent = '当前站点未启用管理员登录，高级创建、公开创建限制与云端设置暂不可用。';
         el.adminNote.classList.add('is-warning');
       }
     } catch (error) {
@@ -1338,6 +1629,7 @@
       if (event.target === el.adminLoginDialog) closeDialog(el.adminLoginDialog);
     });
     el.adminConsoleClose.addEventListener('click', function () {
+      resetPermanentConfirm();
       closeDialog(el.adminConsoleDialog);
     });
     el.adminConsoleDialog.addEventListener('close', syncDialogLock);
@@ -1348,6 +1640,13 @@
       logoutAdmin(true);
     });
     el.publicTtlForm.addEventListener('submit', onPublicTtlSubmit);
+    el.publicLimitForm.addEventListener('submit', onPublicLimitSubmit);
+    [el.publicDailyLimit, el.publicMaxUrlLength, el.publicIpHourLimit, el.publicIpDayLimit].forEach(function (input) {
+      input.addEventListener('input', function () { showAdminLimitError(''); });
+    });
+    el.publicCreateEnabledToggle.addEventListener('change', function () { showAdminLimitError(''); });
+    el.permanentSearchInput.addEventListener('input', renderPermanentLinks);
+    el.permanentClearBtn.addEventListener('click', onPermanentClearClick);
     el.whitelistForm.addEventListener('submit', function (event) {
       onRuleAdd('whitelist', event);
     });

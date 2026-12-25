@@ -1,5 +1,5 @@
 // Worker source for 020 短链. `npm run build` bundles this file and the UI into the root index.js.
-const VERSION = '2.5.0';
+const VERSION = '2.6.0';
 const UI_HTML = /*__UI_HTML__*/ '';
 
 const DEFAULT_TIMEOUT = 1000 * 60 * 60 * 24 * 3;
@@ -8,6 +8,16 @@ const MAX_URL_LENGTH = 4096;
 const MAX_BODY_BYTES = 32 * 1024;
 const SETTINGS_KEY = '__020_settings_v1__';
 const MAX_DOMAIN_RULES = 200;
+const DEFAULT_PUBLIC_DAILY_LIMIT = 300;
+const DEFAULT_PUBLIC_IP_HOUR_LIMIT = 10;
+const DEFAULT_PUBLIC_IP_DAY_LIMIT = 30;
+const DEFAULT_PUBLIC_MAX_URL_LENGTH = 1024;
+const MAX_PUBLIC_DAILY_LIMIT = 1000000;
+const MAX_PUBLIC_IP_LIMIT = 10000;
+const QUOTA_KEY_PREFIX = '__020_quota_v1__:';
+const PERMANENT_MARKER_PREFIX = '__020_permanent_v1__:';
+const PERMANENT_INDEX_KEY = '__020_permanent_index_v1__';
+const CHINA_OFFSET_MS = 8 * 60 * 60 * 1000;
 const KEY_ALPHABET = '23456789abcdefghjkmnpqrstuvwxyzABCDEFGHJKMNPQRSTUVWXYZ';
 const RESERVED_ALIASES = new Set(['api', 'admin', 'favicon', 'index', 'robots']);
 const DEFAULT_NOTICE = '注意：为防止示例服务被人滥用，故所有由 demo 网站生成的链接随时可能失效，如需长期使用请自行搭建。';
@@ -76,15 +86,25 @@ function normalizeAdminRuleList(value, label) {
   return result;
 }
 
-function seedPublicTtl(config) {
+function seedPublicSettings(config) {
   return {
     publicTtlSeconds: config.shortenTimeout > 0 ? Math.floor(config.shortenTimeout / 1000) : 0,
     publicTtlMs: config.shortenTimeout,
+    publicCreateEnabled: true,
+    publicDailyLimit: DEFAULT_PUBLIC_DAILY_LIMIT,
+    publicIpHourLimit: DEFAULT_PUBLIC_IP_HOUR_LIMIT,
+    publicIpDayLimit: DEFAULT_PUBLIC_IP_DAY_LIMIT,
+    publicMaxUrlLength: Math.min(DEFAULT_PUBLIC_MAX_URL_LENGTH, config.maxUrlLength),
   };
 }
 
+function normalizeStoredLimit(value, fallback, min, max) {
+  if (!Number.isFinite(value) || !Number.isInteger(value) || value < min || value > max) return fallback;
+  return value;
+}
+
 function parseRuleSettings(raw, config) {
-  const seed = seedPublicTtl(config);
+  const seed = seedPublicSettings(config);
   if (raw) {
     try {
       const parsed = JSON.parse(raw);
@@ -96,25 +116,56 @@ function parseRuleSettings(raw, config) {
           blacklist: normalizeRuleList(parsed.blacklist),
           publicTtlSeconds,
           publicTtlMs: hasStoredTtl ? publicTtlSeconds * 1000 : seed.publicTtlMs,
+          publicCreateEnabled: typeof parsed.publicCreateEnabled === 'boolean' ? parsed.publicCreateEnabled : seed.publicCreateEnabled,
+          publicDailyLimit: normalizeStoredLimit(parsed.publicDailyLimit, seed.publicDailyLimit, 0, MAX_PUBLIC_DAILY_LIMIT),
+          publicIpHourLimit: normalizeStoredLimit(parsed.publicIpHourLimit, seed.publicIpHourLimit, 0, MAX_PUBLIC_IP_LIMIT),
+          publicIpDayLimit: normalizeStoredLimit(parsed.publicIpDayLimit, seed.publicIpDayLimit, 0, MAX_PUBLIC_IP_LIMIT),
+          publicMaxUrlLength: normalizeStoredLimit(parsed.publicMaxUrlLength, seed.publicMaxUrlLength, 256, config.maxUrlLength),
           stored: true,
         };
       }
     } catch {
-      // 配置损坏时退回环境变量种子，保证站点仍可用。
+      // 配置损坏时退回环境变量与默认限制，保证站点仍可用。
     }
   }
   return { whitelist: normalizeRuleList(config.whiteList || []), blacklist: normalizeRuleList(config.blockedHosts || []), ...seed, stored: false };
 }
 
-/** 首次保存前使用环境变量作为种子；保存后云端设置即成为唯一规则与默认有效期来源。 */
+/** 首次保存前使用环境变量/默认值作为种子；保存后云端设置成为唯一来源。 */
 async function loadRuleSettings(kv, config) {
   const raw = await kv.get(SETTINGS_KEY);
   return parseRuleSettings(raw, config);
 }
 
-async function saveRuleSettings(kv, whitelist, blacklist, publicTtlSeconds) {
-  const value = JSON.stringify({ v: 1, whitelist, blacklist, publicTtlSeconds, updatedAt: Date.now() });
+async function saveRuleSettings(kv, settings) {
+  const value = JSON.stringify({
+    v: 1,
+    whitelist: settings.whitelist,
+    blacklist: settings.blacklist,
+    publicTtlSeconds: settings.publicTtlSeconds,
+    publicCreateEnabled: settings.publicCreateEnabled,
+    publicDailyLimit: settings.publicDailyLimit,
+    publicIpHourLimit: settings.publicIpHourLimit,
+    publicIpDayLimit: settings.publicIpDayLimit,
+    publicMaxUrlLength: settings.publicMaxUrlLength,
+    updatedAt: Date.now(),
+  });
   await kv.put(SETTINGS_KEY, value);
+}
+
+function parseAdminBoolean(value, label) {
+  if (typeof value === 'boolean') return value;
+  if (value === 'true') return true;
+  if (value === 'false') return false;
+  throw new HttpError(400, 'INVALID_SETTING', label + '必须是布尔值。');
+}
+
+function parseAdminInteger(value, label, min, max) {
+  const number = typeof value === 'number' ? value : (typeof value === 'string' && value.trim() !== '' ? Number(value) : NaN);
+  if (!Number.isInteger(number) || number < min || number > max) {
+    throw new HttpError(400, 'INVALID_LIMIT', `${label}必须是 ${min}–${max} 之间的整数。`);
+  }
+  return number;
 }
 
 function domainsOverlap(left, right) {
@@ -122,12 +173,15 @@ function domainsOverlap(left, right) {
   return left.some((domain) => rightSet.has(domain));
 }
 
-async function listAllKvKeys(kv) {
+async function listAllKvKeys(kv, prefix) {
   const names = [];
   const seenCursors = new Set();
   let cursor;
   do {
-    const page = cursor ? await kv.list({ cursor, limit: 1000 }) : await kv.list({ limit: 1000 });
+    const options = { limit: 1000 };
+    if (prefix) options.prefix = prefix;
+    if (cursor) options.cursor = cursor;
+    const page = await kv.list(options);
     if (!page || !Array.isArray(page.keys)) break;
     for (const entry of page.keys) {
       const name = typeof entry === 'string' ? entry : entry && entry.name;
@@ -154,7 +208,7 @@ async function collectRecordsForDomains(kv, domains) {
   }
   const matched = [];
   for (const name of keys) {
-    if (name === SETTINGS_KEY) continue;
+    if (name.startsWith('__020_')) continue;
     let raw;
     try {
       raw = await kv.get(name);
@@ -515,9 +569,222 @@ async function loadTarget(kv, key, config) {
         // 清理失败不影响本次 404；KV 的 expirationTtl 通常已经处理。
       }
     }
+    if (record.expiresAt === null) await removePermanentMarker(kv, key);
     return null;
   }
   return record;
+}
+
+function chinaDateParts(now) {
+  return new Date(now + CHINA_OFFSET_MS).toISOString();
+}
+
+function dailyQuotaKey(now) {
+  return QUOTA_KEY_PREFIX + 'daily:' + chinaDateParts(now).slice(0, 10);
+}
+
+async function readQuotaCount(kv, key) {
+  const raw = await kv.get(key);
+  const count = Number.parseInt(raw, 10);
+  return Number.isFinite(count) && count > 0 ? count : 0;
+}
+
+async function hashClientIp(request) {
+  const rawIp = request.headers.get('CF-Connecting-IP') || (request.headers.get('X-Forwarded-For') || '').split(',')[0].trim() || 'local';
+  const digest = await digestText('020-rate-limit|' + rawIp);
+  let hex = '';
+  for (const byte of digest) hex += byte.toString(16).padStart(2, '0');
+  return hex;
+}
+
+async function checkPublicQuota(kv, rules, request, now) {
+  const ipHash = await hashClientIp(request);
+  const iso = chinaDateParts(now);
+  const day = iso.slice(0, 10);
+  const hour = iso.slice(0, 13);
+  const quota = {
+    ipHash,
+    globalUsed: 0,
+    ipDayUsed: 0,
+    ipHourUsed: 0,
+    keys: {
+      global: dailyQuotaKey(now),
+      ipDay: QUOTA_KEY_PREFIX + 'ip-day:' + day + ':' + ipHash,
+      ipHour: QUOTA_KEY_PREFIX + 'ip-hour:' + hour + ':' + ipHash,
+    },
+  };
+  if (rules.publicDailyLimit > 0) {
+    quota.globalUsed = await readQuotaCount(kv, quota.keys.global);
+    if (quota.globalUsed >= rules.publicDailyLimit) {
+      throw new HttpError(429, 'GLOBAL_DAILY_LIMIT_REACHED', '今日公众短链创建额度已用完，请明天再试。');
+    }
+  }
+  if (rules.publicIpDayLimit > 0) {
+    quota.ipDayUsed = await readQuotaCount(kv, quota.keys.ipDay);
+    if (quota.ipDayUsed >= rules.publicIpDayLimit) {
+      throw new HttpError(429, 'IP_DAILY_LIMIT_REACHED', '当前网络今日创建数量已达上限，请明天再试。');
+    }
+  }
+  if (rules.publicIpHourLimit > 0) {
+    quota.ipHourUsed = await readQuotaCount(kv, quota.keys.ipHour);
+    if (quota.ipHourUsed >= rules.publicIpHourLimit) {
+      throw new HttpError(429, 'IP_HOURLY_LIMIT_REACHED', '创建太频繁，请稍后再试。');
+    }
+  }
+  return quota;
+}
+
+/** KV 计数器是软限额：并发请求可能小幅超出，但足以抑制批量滥用。 */
+async function recordPublicQuota(kv, rules, quota) {
+  if (!quota) return;
+  const writes = [];
+  if (rules.publicDailyLimit > 0) writes.push(kv.put(quota.keys.global, String(quota.globalUsed + 1), { expirationTtl: 172800 }));
+  if (rules.publicIpDayLimit > 0) writes.push(kv.put(quota.keys.ipDay, String(quota.ipDayUsed + 1), { expirationTtl: 172800 }));
+  if (rules.publicIpHourLimit > 0) writes.push(kv.put(quota.keys.ipHour, String(quota.ipHourUsed + 1), { expirationTtl: 7200 }));
+  const results = await Promise.allSettled(writes);
+  for (const result of results) {
+    if (result.status === 'rejected') console.error('KV quota counter write failed:', result.reason && result.reason.message ? result.reason.message : result.reason);
+  }
+}
+
+function permanentMarkerKey(alias) {
+  return PERMANENT_MARKER_PREFIX + alias;
+}
+
+function permanentSource(record) {
+  if (record.permanentReason === 'whitelist') return 'whitelist';
+  if (record.legacy) return 'legacy';
+  if (record.owner === 'admin') return 'admin';
+  return 'config';
+}
+
+function permanentMetadata(alias, record) {
+  return { v: 1, alias, url: record.url, createdAt: record.createdAt || 0, owner: record.owner === 'admin' ? 'admin' : 'guest', source: permanentSource(record) };
+}
+
+async function putPermanentMarker(kv, alias, record) {
+  await kv.put(permanentMarkerKey(alias), JSON.stringify(permanentMetadata(alias, record)));
+}
+
+async function removePermanentMarker(kv, alias) {
+  if (typeof kv.delete !== 'function') return;
+  try {
+    await kv.delete(permanentMarkerKey(alias));
+  } catch (error) {
+    console.error('Permanent marker cleanup failed:', error && error.message ? error.message : error);
+  }
+}
+
+async function ensurePermanentIndex(kv) {
+  if (await kv.get(PERMANENT_INDEX_KEY)) return;
+  const names = await listAllKvKeys(kv);
+  for (const name of names) {
+    if (name.startsWith('__020_')) continue;
+    let raw;
+    try {
+      raw = await kv.get(name);
+    } catch {
+      continue;
+    }
+    const record = parseStoredRecord(raw);
+    if (record && record.expiresAt === null) await putPermanentMarker(kv, name, record);
+  }
+  await kv.put(PERMANENT_INDEX_KEY, String(Date.now()));
+}
+
+async function handleAdminListPermanent(request, env, config) {
+  const auth = await resolveAdmin(request, {}, config);
+  assertAdminAuth(auth, config);
+  const kv = getKv(env);
+  try {
+    await ensurePermanentIndex(kv);
+  } catch (error) {
+    console.error('Permanent index build failed:', error && error.message ? error.message : error);
+    throw new HttpError(503, 'INDEX_FAILED', '永久链接索引暂不可用，请稍后重试。');
+  }
+  const rules = await loadRuleSettings(kv, config);
+  const effectiveConfig = { ...config, whiteList: rules.whitelist, blockedHosts: rules.blacklist, shortenTimeout: rules.publicTtlMs };
+  const markerNames = await listAllKvKeys(kv, PERMANENT_MARKER_PREFIX);
+  const items = [];
+  for (const marker of markerNames) {
+    const alias = marker.slice(PERMANENT_MARKER_PREFIX.length);
+    let raw;
+    try {
+      raw = await kv.get(alias);
+    } catch {
+      continue;
+    }
+    const record = parseStoredRecord(raw);
+    if (!record || record.expiresAt !== null || isRevokedRecord(record, effectiveConfig)) {
+      await removePermanentMarker(kv, alias);
+      continue;
+    }
+    items.push(permanentMetadata(alias, record));
+  }
+  items.sort((left, right) => (right.createdAt || 0) - (left.createdAt || 0));
+  return jsonResponse({ ok: true, items, total: items.length }, 200, config);
+}
+
+async function handleAdminPermanentAction(request, env, config) {
+  const body = await readJsonBody(request);
+  const auth = await resolveAdmin(request, body, config);
+  assertAdminAuth(auth, config);
+  const kv = getKv(env);
+  const action = body.action;
+  if (action === 'delete') {
+    const alias = typeof body.alias === 'string' ? body.alias.trim() : '';
+    if (!alias || alias.length > 128 || alias.includes('/') || alias.startsWith('__020_')) {
+      throw new HttpError(400, 'INVALID_ALIAS', '要删除的短链后缀无效。');
+    }
+    let raw;
+    try {
+      raw = await kv.get(alias);
+    } catch (error) {
+      throw new HttpError(503, 'KV_READ_FAILED', '读取短链记录失败，请稍后重试。');
+    }
+    const record = parseStoredRecord(raw);
+    if (!record) {
+      await removePermanentMarker(kv, alias);
+      return jsonResponse({ ok: true, deleted: false, alias, deletedRecords: 0 }, 200, config);
+    }
+    if (record.expiresAt !== null) throw new HttpError(409, 'NOT_PERMANENT', '该短链不是永久链接，不能从这里删除。');
+    try {
+      await kv.delete(alias);
+      await removePermanentMarker(kv, alias);
+    } catch (error) {
+      console.error('KV delete failed:', error && error.message ? error.message : error);
+      throw new HttpError(503, 'KV_DELETE_FAILED', '永久短链删除失败，请稍后重试。');
+    }
+    return jsonResponse({ ok: true, deleted: true, alias, deletedRecords: 1 }, 200, config);
+  }
+  if (action === 'clear') {
+    if (body.confirm !== true) throw new HttpError(400, 'CONFIRM_REQUIRED', '请二次确认后再清除全部永久链接。');
+    let names;
+    try {
+      names = await listAllKvKeys(kv);
+    } catch (error) {
+      throw new HttpError(503, 'CLEANUP_FAILED', '无法读取短链列表，未执行清除。');
+    }
+    let deletedRecords = 0;
+    for (const name of names) {
+      if (name.startsWith('__020_')) continue;
+      let raw;
+      try {
+        raw = await kv.get(name);
+      } catch {
+        continue;
+      }
+      const record = parseStoredRecord(raw);
+      if (record && record.expiresAt === null) {
+        await kv.delete(name);
+        deletedRecords += 1;
+      }
+    }
+    const markers = await listAllKvKeys(kv, PERMANENT_MARKER_PREFIX);
+    for (const marker of markers) await kv.delete(marker);
+    return jsonResponse({ ok: true, deletedRecords, clearedMarkers: markers.length }, 200, config);
+  }
+  throw new HttpError(400, 'INVALID_ACTION', '不支持的永久链接操作。');
 }
 
 async function handleShorten(request, env, config) {
@@ -543,13 +810,19 @@ async function handleShorten(request, env, config) {
   const kv = getKv(env);
   const rules = await loadRuleSettings(kv, config);
   const effectiveConfig = { ...config, whiteList: rules.whitelist, blockedHosts: rules.blacklist, shortenTimeout: rules.publicTtlMs };
-  const requestUrl = new URL(request.url);
-  const target = validateTargetUrl(body.url, effectiveConfig, requestUrl);
   const admin = auth.valid;
+  if (!admin && !rules.publicCreateEnabled) {
+    throw new HttpError(403, 'PUBLIC_CREATE_DISABLED', '公众创建暂已关闭，请稍后再试。');
+  }
+  const requestUrl = new URL(request.url);
+  const requestConfig = admin ? effectiveConfig : { ...effectiveConfig, maxUrlLength: Math.min(effectiveConfig.maxUrlLength, rules.publicMaxUrlLength) };
+  const target = validateTargetUrl(body.url, requestConfig, requestUrl);
   const whitelisted = checkWhite(target.hostname, effectiveConfig);
   if (!admin && !effectiveConfig.demoMode && !whitelisted) {
     throw new HttpError(403, 'DEMO_DISABLED', '站点已关闭演示模式，仅管理员或白名单域名可以创建短链。');
   }
+  const now = Date.now();
+  const publicQuota = admin ? null : await checkPublicQuota(kv, rules, request, now);
 
   let key;
   let overwrite = false;
@@ -567,7 +840,6 @@ async function handleShorten(request, env, config) {
     key = await generateKey(kv, config);
   }
 
-  const now = Date.now();
   let expiresAt = null;
   // 白名单目标永久有效；黑名单已在 validateTargetUrl 阶段拒绝。
   // 其他目标：公众随机短链使用默认有效期，管理员凭密码可覆盖随机短链或自定义后缀的有效期。
@@ -592,12 +864,24 @@ async function handleShorten(request, env, config) {
   if (expiresAt !== null && config.removeCompletely) {
     options.expirationTtl = Math.max(60, Math.ceil((expiresAt - now) / 1000));
   }
+  const permanent = expiresAt === null;
+  if (permanent) {
+    try {
+      await putPermanentMarker(kv, key, record);
+    } catch (error) {
+      console.error('KV permanent marker write failed:', error && error.message ? error.message : error);
+      throw new HttpError(503, 'KV_WRITE_FAILED', '永久短链登记失败，请稍后重试。');
+    }
+  }
   try {
     await kv.put(key, JSON.stringify(record), options);
   } catch (error) {
+    if (permanent) await removePermanentMarker(kv, key);
     console.error('KV write failed:', error && error.message ? error.message : error);
     throw new HttpError(503, 'KV_WRITE_FAILED', '短链保存失败，请稍后重试。');
   }
+  if (!permanent && admin && hasAlias) await removePermanentMarker(kv, key);
+  if (publicQuota) await recordPublicQuota(kv, rules, publicQuota);
 
   return jsonResponse({
     ok: true,
@@ -629,7 +913,27 @@ async function handleAdminGetSettings(request, env, config) {
   assertAdminAuth(auth, config);
   const kv = getKv(env);
   const rules = await loadRuleSettings(kv, config);
-  return jsonResponse({ ok: true, whitelist: rules.whitelist, blacklist: rules.blacklist, publicTtlSeconds: rules.publicTtlSeconds, publicTtlMs: rules.publicTtlMs, persisted: rules.stored }, 200, config);
+  let publicDailyUsed = 0;
+  try {
+    publicDailyUsed = await readQuotaCount(kv, dailyQuotaKey(Date.now()));
+  } catch {
+    publicDailyUsed = 0;
+  }
+  return jsonResponse({
+    ok: true,
+    whitelist: rules.whitelist,
+    blacklist: rules.blacklist,
+    publicTtlSeconds: rules.publicTtlSeconds,
+    publicTtlMs: rules.publicTtlMs,
+    publicCreateEnabled: rules.publicCreateEnabled,
+    publicDailyLimit: rules.publicDailyLimit,
+    publicIpHourLimit: rules.publicIpHourLimit,
+    publicIpDayLimit: rules.publicIpDayLimit,
+    publicMaxUrlLength: rules.publicMaxUrlLength,
+    maxUrlLength: config.maxUrlLength,
+    publicDailyUsed,
+    persisted: rules.stored,
+  }, 200, config);
 }
 
 async function handleAdminSaveSettings(request, env, config) {
@@ -645,6 +949,11 @@ async function handleAdminSaveSettings(request, env, config) {
   const previous = await loadRuleSettings(kv, config);
   const hasPublicTtl = body.publicTtlSeconds !== undefined && body.publicTtlSeconds !== null && body.publicTtlSeconds !== '';
   const publicTtlSeconds = hasPublicTtl ? parseExpiresIn(body.publicTtlSeconds) : previous.publicTtlSeconds;
+  const publicCreateEnabled = body.publicCreateEnabled === undefined ? previous.publicCreateEnabled : parseAdminBoolean(body.publicCreateEnabled, '公众创建开关');
+  const publicDailyLimit = body.publicDailyLimit === undefined ? previous.publicDailyLimit : parseAdminInteger(body.publicDailyLimit, '全站每日上限', 0, MAX_PUBLIC_DAILY_LIMIT);
+  const publicIpHourLimit = body.publicIpHourLimit === undefined ? previous.publicIpHourLimit : parseAdminInteger(body.publicIpHourLimit, '每 IP 每小时上限', 0, MAX_PUBLIC_IP_LIMIT);
+  const publicIpDayLimit = body.publicIpDayLimit === undefined ? previous.publicIpDayLimit : parseAdminInteger(body.publicIpDayLimit, '每 IP 每日上限', 0, MAX_PUBLIC_IP_LIMIT);
+  const publicMaxUrlLength = body.publicMaxUrlLength === undefined ? previous.publicMaxUrlLength : parseAdminInteger(body.publicMaxUrlLength, '公众链接最大长度', 256, config.maxUrlLength);
   const removedWhitelist = previous.whitelist.filter((domain) => !whitelist.includes(domain));
   const addedBlacklist = blacklist.filter((domain) => !previous.blacklist.includes(domain));
   const purgeDomains = [...removedWhitelist];
@@ -659,7 +968,16 @@ async function handleAdminSaveSettings(request, env, config) {
     }
   }
   try {
-    await saveRuleSettings(kv, whitelist, blacklist, publicTtlSeconds);
+    await saveRuleSettings(kv, {
+      whitelist,
+      blacklist,
+      publicTtlSeconds,
+      publicCreateEnabled,
+      publicDailyLimit,
+      publicIpHourLimit,
+      publicIpDayLimit,
+      publicMaxUrlLength,
+    });
   } catch (error) {
     console.error('KV settings write failed:', error && error.message ? error.message : error);
     throw new HttpError(503, 'KV_WRITE_FAILED', '管理员设置保存失败，请稍后重试。');
@@ -668,10 +986,17 @@ async function handleAdminSaveSettings(request, env, config) {
   for (const name of purgeKeys) {
     try {
       await kv.delete(name);
+      await removePermanentMarker(kv, name);
       deletedRecords += 1;
     } catch (error) {
       console.error('KV cleanup delete failed:', error && error.message ? error.message : error);
     }
+  }
+  let publicDailyUsed = 0;
+  try {
+    publicDailyUsed = await readQuotaCount(kv, dailyQuotaKey(Date.now()));
+  } catch {
+    publicDailyUsed = 0;
   }
   return jsonResponse({
     ok: true,
@@ -679,6 +1004,13 @@ async function handleAdminSaveSettings(request, env, config) {
     blacklist,
     publicTtlSeconds,
     publicTtlMs: publicTtlSeconds * 1000,
+    publicCreateEnabled,
+    publicDailyLimit,
+    publicIpHourLimit,
+    publicIpDayLimit,
+    publicMaxUrlLength,
+    maxUrlLength: config.maxUrlLength,
+    publicDailyUsed,
     removedWhitelist,
     addedBlacklist,
     deletedRecords,
@@ -755,13 +1087,23 @@ async function handleRequest(request, env) {
     return errorResponse(405, 'METHOD_NOT_ALLOWED', '该接口仅支持 GET 或 POST。', config, { Allow: 'GET, POST, OPTIONS' });
   }
 
+  if (pathname === '/api/admin/permanent') {
+    if (method === 'GET' || method === 'HEAD') return handleAdminListPermanent(request, env, config);
+    if (method === 'POST') return handleAdminPermanentAction(request, env, config);
+    return errorResponse(405, 'METHOD_NOT_ALLOWED', '该接口仅支持 GET 或 POST。', config, { Allow: 'GET, POST, OPTIONS' });
+  }
+
   if (pathname === '/api/info') {
     if (method !== 'GET' && method !== 'HEAD') return errorResponse(405, 'METHOD_NOT_ALLOWED', '不支持的请求方法。', config);
     let defaultTtlMs = config.shortenTimeout;
+    let publicCreateEnabled = true;
+    let publicMaxUrlLength = Math.min(DEFAULT_PUBLIC_MAX_URL_LENGTH, config.maxUrlLength);
     try {
       if (env && env.LINKS && typeof env.LINKS.get === 'function') {
         const rules = await loadRuleSettings(env.LINKS, config);
         defaultTtlMs = rules.publicTtlMs;
+        publicCreateEnabled = rules.publicCreateEnabled;
+        publicMaxUrlLength = rules.publicMaxUrlLength;
       }
     } catch {
       // KV 暂时不可读时使用环境变量种子展示，创建短链时仍会进行严格检查。
@@ -773,6 +1115,8 @@ async function handleRequest(request, env) {
       demoMode: config.demoMode,
       notice: config.demoNotice,
       defaultTtlMs,
+      publicCreateEnabled,
+      publicMaxUrlLength,
       defaultLen: config.defaultLen,
       adminEnabled: Boolean(config.password),
       maxUrlLength: config.maxUrlLength,

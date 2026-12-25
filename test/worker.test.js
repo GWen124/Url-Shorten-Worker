@@ -49,6 +49,14 @@ function makeEnv(overrides = {}) {
   return { LINKS: new MemoryKV(), PASSWORD: ADMIN_PASSWORD, ...overrides };
 }
 
+function linkPuts(env) {
+  return env.LINKS.puts.filter((entry) => !entry.key.startsWith('__020_'));
+}
+
+function lastLinkPut(env) {
+  return linkPuts(env).at(-1);
+}
+
 function call(env, pathname = '/', init = {}) {
   return worker.fetch(new Request(ORIGIN + pathname, init), env, { waitUntil() {} });
 }
@@ -100,6 +108,18 @@ describe('pages and metadata', () => {
     assert.match(html, /高级创建/);
     assert.match(html, /id="adminUrlInput"/);
     assert.match(html, /id="adminCreateBtn"/);
+    assert.match(html, /公开创建限制/);
+    assert.match(html, /id="publicLimitForm"/);
+    assert.match(html, /id="publicCreateEnabledToggle"/);
+    assert.match(html, /id="publicDailyLimit"/);
+    assert.match(html, /id="publicIpHourLimit"/);
+    assert.match(html, /id="publicIpDayLimit"/);
+    assert.match(html, /id="publicMaxUrlLength"/);
+    assert.match(html, /id="adminLimitSaveBtn"/);
+    assert.match(html, /永久链接/);
+    assert.match(html, /id="permanentList"/);
+    assert.match(html, /id="permanentClearBtn"[^>]*disabled/);
+    assert.match(html, /id="permanentSearchInput"/);
     assert.match(html, /加入白名单/);
     assert.match(html, /加入黑名单/);
     assert.equal(html.includes('id="passwordInput"'), false);
@@ -138,7 +158,7 @@ describe('pages and metadata', () => {
     assert.equal(response.headers.get('Cache-Control'), 'no-store');
     const info = await readJson(response);
     assert.equal(info.ok, true);
-    assert.equal(info.version, '2.5.0');
+    assert.equal(info.version, '2.6.0');
     assert.equal(info.demoMode, true);
     assert.equal(info.defaultTtlMs, 259200000);
     assert.equal(info.defaultLen, 6);
@@ -188,7 +208,7 @@ describe('guest shortening', () => {
     assert.ok(body.createdAt >= before && body.createdAt <= after);
     assert.equal(body.expiresAt, body.createdAt + 259200000);
 
-    const stored = env.LINKS.puts[0];
+    const stored = linkPuts(env)[0];
     assert.equal(stored.key, body.alias);
     assert.equal(stored.options.expirationTtl, 259200);
     const record = JSON.parse(stored.value);
@@ -224,7 +244,7 @@ describe('guest shortening', () => {
     const response = await postJson(env, { url: 'https://example.com/', hash: 'deadbeef', key: 'mine' });
     assert.equal(response.status, 403);
     assert.equal((await readJson(response)).code, 'ADMIN_REQUIRED');
-    assert.equal(env.LINKS.puts.length, 0);
+    assert.equal(linkPuts(env).length, 0);
   });
 });
 
@@ -255,7 +275,7 @@ describe('URL validation', () => {
       assert.equal(body.status, 400);
       assert.equal(body.code, code);
       assert.equal(typeof body.error, 'string');
-      assert.equal(env.LINKS.puts.length, 0);
+      assert.equal(linkPuts(env).length, 0);
     });
   }
 
@@ -321,8 +341,8 @@ describe('demo mode, expiry and whitelist', () => {
     assert.equal(response.status, 200);
     let body = await readJson(response);
     assert.equal(body.expiresAt, null);
-    assert.deepEqual(env.LINKS.puts.at(-1).options, {});
-    let record = JSON.parse(env.LINKS.puts.at(-1).value);
+    assert.deepEqual(lastLinkPut(env).options, {});
+    let record = JSON.parse(lastLinkPut(env).value);
     assert.equal(record.owner, 'guest');
     assert.equal(record.permanentReason, 'whitelist');
 
@@ -330,7 +350,7 @@ describe('demo mode, expiry and whitelist', () => {
     assert.equal(response.status, 200);
     body = await readJson(response);
     assert.equal(body.expiresAt, null);
-    record = JSON.parse(env.LINKS.puts.at(-1).value);
+    record = JSON.parse(lastLinkPut(env).value);
     assert.equal(record.permanentReason, 'whitelist');
 
     response = await postJson(env, { url: 'https://notexample.com/path' });
@@ -344,15 +364,15 @@ describe('demo mode, expiry and whitelist', () => {
       assert.equal(response.status, 200);
       const body = await readJson(response);
       assert.equal(body.expiresAt, null);
-      assert.deepEqual(env.LINKS.puts.at(-1).options, {});
-      assert.equal(JSON.parse(env.LINKS.puts.at(-1).value).permanentReason, 'whitelist');
+      assert.deepEqual(lastLinkPut(env).options, {});
+      assert.equal(JSON.parse(lastLinkPut(env).value).permanentReason, 'whitelist');
     }
   });
 
   test('expirationTtl is clamped to KV minimum of 60 seconds but exact expiry is still enforced', async () => {
     const env = makeEnv({ SHORTEN_TIMEOUT: '5000' });
     const body = await readJson(await postJson(env, { url: 'https://example.com/' }));
-    const put = env.LINKS.puts.at(-1);
+    const put = lastLinkPut(env);
     assert.equal(put.options.expirationTtl, 60);
     assert.ok(body.expiresAt - body.createdAt === 5000);
   });
@@ -361,20 +381,20 @@ describe('demo mode, expiry and whitelist', () => {
     const env = makeEnv({ SHORTEN_TIMEOUT: '0' });
     const body = await readJson(await postJson(env, { url: 'https://example.com/' }));
     assert.equal(body.expiresAt, null);
-    assert.deepEqual(env.LINKS.puts.at(-1).options, {});
+    assert.deepEqual(lastLinkPut(env).options, {});
   });
 
   test('SHORTEN_TIMEOUT supports the legacy multiplication expression', async () => {
     const env = makeEnv({ SHORTEN_TIMEOUT: '1000 * 60 * 60' });
     const info = await readJson(await call(env, '/api/info'));
     assert.equal(info.defaultTtlMs, 3600000);
-    assert.equal(env.LINKS.puts.length, 0);
+    assert.equal(linkPuts(env).length, 0);
   });
 
   test('REMOVE_COMPLETELY=false leaves tombstones in KV', async () => {
     const env = makeEnv({ REMOVE_COMPLETELY: 'false' });
     const body = await readJson(await postJson(env, { url: 'https://example.com/' }));
-    assert.deepEqual(env.LINKS.puts.at(-1).options, {});
+    assert.deepEqual(lastLinkPut(env).options, {});
     env.LINKS.seed(body.alias, JSON.stringify({ v: 2, url: 'https://example.com/', createdAt: Date.now() - 1000, owner: 'guest', expiresAt: Date.now() - 1 }));
     const response = await call(env, body.key);
     assert.equal(response.status, 404);
@@ -417,7 +437,7 @@ describe('admin features', () => {
     assert.equal(body.alias, 'launch-2026');
     assert.equal(body.key, '/launch-2026');
     assert.equal(body.expiresAt, null);
-    const put = env.LINKS.puts.at(-1);
+    const put = lastLinkPut(env);
     assert.equal(put.key, 'launch-2026');
     assert.deepEqual(put.options, {});
     assert.equal(JSON.parse(put.value).owner, 'admin');
@@ -444,7 +464,7 @@ describe('admin features', () => {
 
     response = await postJson(env, { url: 'https://example.com/' }, { Authorization: 'Basic abc' });
     assert.equal(response.status, 401);
-    assert.equal(env.LINKS.puts.length, 0);
+    assert.equal(linkPuts(env).length, 0);
   });
 
   test('admin-only fields require valid authentication', async () => {
@@ -459,7 +479,7 @@ describe('admin features', () => {
 
     response = await postJson(env, { url: 'https://example.com/', key: 'mine', password: 'wrong' });
     assert.equal(response.status, 401);
-    assert.equal(env.LINKS.puts.length, 0);
+    assert.equal(linkPuts(env).length, 0);
   });
 
   test('admin features are disabled when PASSWORD is not configured', async () => {
@@ -471,7 +491,7 @@ describe('admin features', () => {
     response = await postJson(env, { url: 'https://example.com/', key: 'mine' });
     assert.equal(response.status, 403);
     assert.equal((await readJson(response)).code, 'ADMIN_DISABLED');
-    assert.equal(env.LINKS.puts.length, 0);
+    assert.equal(linkPuts(env).length, 0);
   });
 
   test('existing alias causes 409 until overwrite is explicitly requested', async () => {
@@ -488,7 +508,7 @@ describe('admin features', () => {
     response = await postJson(env, { url: 'https://example.com/second', key: 'brand', password: ADMIN_PASSWORD, overwrite: true });
     assert.equal(response.status, 200);
     assert.equal((await call(env, '/brand')).headers.get('Location'), 'https://example.com/second');
-    assert.equal(env.LINKS.puts.length, 2);
+    assert.equal(linkPuts(env).length, 2);
   });
 
   test('expired alias can be claimed without overwrite flag', async () => {
@@ -505,7 +525,7 @@ describe('admin features', () => {
     let response = await postJson(env, { url: 'https://example.com/temp', key: 'temp', password: ADMIN_PASSWORD, expiresIn: 3600 });
     let body = await readJson(response);
     assert.ok(body.expiresAt >= before + 3600000 && body.expiresAt <= Date.now() + 3600000);
-    let put = env.LINKS.puts.at(-1);
+    let put = lastLinkPut(env);
     assert.equal(put.key, 'temp');
     assert.equal(put.options.expirationTtl, 3600);
     assert.equal(JSON.parse(put.value).owner, 'admin');
@@ -515,7 +535,7 @@ describe('admin features', () => {
     assert.equal(response.status, 200);
     assert.equal(body.alias, 'forever');
     assert.equal(body.expiresAt, null);
-    put = env.LINKS.puts.at(-1);
+    put = lastLinkPut(env);
     assert.equal(put.key, 'forever');
     assert.deepEqual(put.options, {});
   });
@@ -529,7 +549,7 @@ describe('admin features', () => {
     assert.notEqual(body.alias, 'random');
     assert.equal(body.expiresAt - body.createdAt, 3600000);
     assert.ok(body.expiresAt >= before + 3600000);
-    const put = env.LINKS.puts.at(-1);
+    const put = lastLinkPut(env);
     assert.equal(put.key, body.alias);
     assert.equal(put.options.expirationTtl, 3600);
     assert.equal(JSON.parse(put.value).owner, 'admin');
@@ -541,20 +561,20 @@ describe('admin features', () => {
     let body = await readJson(response);
     assert.equal(response.status, 200);
     assert.equal(body.expiresAt - body.createdAt, 604800000);
-    assert.equal(env.LINKS.puts.at(-1).options.expirationTtl, 604800);
+    assert.equal(lastLinkPut(env).options.expirationTtl, 604800);
 
     response = await postJson(env, { url: 'https://example.com/random-forever', password: ADMIN_PASSWORD, expiresIn: 0 });
     body = await readJson(response);
     assert.equal(response.status, 200);
     assert.equal(body.expiresAt, null);
-    assert.deepEqual(env.LINKS.puts.at(-1).options, {});
+    assert.deepEqual(lastLinkPut(env).options, {});
   });
 
   test('admin can shorten non-whitelisted domains when demo mode is off', async () => {
     const env = makeEnv({ DEMO_MODE: 'false' });
     const response = await postJson(env, { url: 'https://private.example/', password: ADMIN_PASSWORD });
     assert.equal(response.status, 200);
-    assert.equal(JSON.parse(env.LINKS.puts.at(-1).value).owner, 'admin');
+    assert.equal(JSON.parse(lastLinkPut(env).value).owner, 'admin');
   });
 
   const invalidAliases = [
@@ -578,7 +598,7 @@ describe('admin features', () => {
       assert.equal(response.status, 400);
       const body = await readJson(response);
       assert.ok(['INVALID_ALIAS', 'RESERVED_ALIAS'].includes(body.code));
-      assert.equal(env.LINKS.puts.length, 0);
+      assert.equal(linkPuts(env).length, 0);
     });
   }
 
@@ -589,7 +609,7 @@ describe('admin features', () => {
       assert.equal(response.status, 400, String(expiresIn));
       assert.equal((await readJson(response)).code, 'INVALID_EXPIRY');
     }
-    assert.equal(env.LINKS.puts.length, 0);
+    assert.equal(linkPuts(env).length, 0);
   });
 
   test('admin can use 2-character aliases with allowed punctuation', async () => {
@@ -667,7 +687,7 @@ describe('admin login and cloud domain rules', () => {
       assert.equal(response.status, 200, url);
       const body = await readJson(response);
       assert.equal(body.expiresAt, null, url);
-      const put = env.LINKS.puts.at(-1);
+      const put = lastLinkPut(env);
       assert.deepEqual(put.options, {});
       assert.equal(JSON.parse(put.value).permanentReason, 'whitelist');
     }
@@ -681,7 +701,7 @@ describe('admin login and cloud domain rules', () => {
     response = await postJson(env, { url: 'https://ordinary.test/page' });
     let body = await readJson(response);
     assert.equal(body.expiresAt - body.createdAt, 259200000);
-    assert.equal(JSON.parse(env.LINKS.puts.at(-1).value).permanentReason, undefined);
+    assert.equal(JSON.parse(lastLinkPut(env).value).permanentReason, undefined);
   });
 
   test('admin changes the global public default expiry for every public client', async () => {
@@ -701,12 +721,12 @@ describe('admin login and cloud domain rules', () => {
       assert.equal(response.status, 200);
       const body = await readJson(response);
       assert.equal(body.expiresAt - body.createdAt, 604800000);
-      assert.equal(env.LINKS.puts.at(-1).options.expirationTtl, 604800);
+      assert.equal(lastLinkPut(env).options.expirationTtl, 604800);
     }
 
     response = await postJson(env, { url: 'https://loyal.test/page' });
     assert.equal((await readJson(response)).expiresAt, null);
-    assert.equal(env.LINKS.puts.at(-1).options.expirationTtl, undefined);
+    assert.equal(lastLinkPut(env).options.expirationTtl, undefined);
 
     response = await postJson(env, { url: 'https://admin-random.test/page', password: ADMIN_PASSWORD });
     assert.equal(response.status, 200);
@@ -727,7 +747,7 @@ describe('admin login and cloud domain rules', () => {
     response = await postJson(env, { url: 'https://public-forever.test/page' });
     const forever = await readJson(response);
     assert.equal(forever.expiresAt, null);
-    assert.deepEqual(env.LINKS.puts.at(-1).options, {});
+    assert.deepEqual(lastLinkPut(env).options, {});
 
     // 非法值不会覆盖已保存设置。
     for (const bad of [30, -1, 'abc', 11 * 365 * 24 * 60 * 60]) {
@@ -862,6 +882,236 @@ describe('admin login and cloud domain rules', () => {
   });
 });
 
+describe('public creation limits and permanent link manager', () => {
+  const adminHeaders = { Authorization: `Bearer ${ADMIN_PASSWORD}` };
+  const defaults = {
+    whitelist: [],
+    blacklist: [],
+    publicTtlSeconds: 259200,
+    publicCreateEnabled: true,
+    publicDailyLimit: 0,
+    publicIpHourLimit: 0,
+    publicIpDayLimit: 0,
+    publicMaxUrlLength: 1024,
+  };
+  const configure = (env, overrides = {}) => postJson(env, { ...defaults, ...overrides }, adminHeaders, '/api/admin/settings');
+  const guestWithIp = (env, url, ip, headers = {}) => postJson(env, { url }, { 'CF-Connecting-IP': ip, ...headers });
+  const permanentList = async (env) => readJson(await call(env, '/api/admin/permanent', { headers: adminHeaders }));
+  const permanentAction = (env, body) => postJson(env, body, adminHeaders, '/api/admin/permanent');
+
+  test('disabling public creation blocks guests but not the admin backend', async () => {
+    const env = makeEnv();
+    let response = await configure(env, { publicCreateEnabled: false });
+    assert.equal(response.status, 200);
+    let data = await readJson(response);
+    assert.equal(data.publicCreateEnabled, false);
+    assert.equal((await readJson(await call(env, '/api/info'))).publicCreateEnabled, false);
+
+    response = await guestWithIp(env, 'https://public.test/blocked', '203.0.113.7');
+    assert.equal(response.status, 403);
+    assert.equal((await readJson(response)).code, 'PUBLIC_CREATE_DISABLED');
+    assert.equal(linkPuts(env).length, 0);
+
+    response = await postJson(env, { url: 'https://admin.test/a', key: 'admin-a', password: ADMIN_PASSWORD });
+    assert.equal(response.status, 200);
+    response = await postJson(env, { url: 'https://admin.test/random', password: ADMIN_PASSWORD });
+    assert.equal(response.status, 200);
+    assert.equal(linkPuts(env).length, 2);
+
+    await configure(env, { publicCreateEnabled: true });
+    response = await guestWithIp(env, 'https://public.test/allowed', '203.0.113.7');
+    assert.equal(response.status, 200);
+  });
+
+  test('global daily limit counts successful public creations only and admin bypasses it', async () => {
+    const env = makeEnv();
+    await configure(env, { publicDailyLimit: 2 });
+    for (let index = 0; index < 2; index += 1) {
+      const response = await guestWithIp(env, `https://daily-${index}.test/`, `198.51.100.${index + 1}`);
+      assert.equal(response.status, 200);
+    }
+    let response = await guestWithIp(env, 'https://daily-over.test/', '198.51.100.99');
+    assert.equal(response.status, 429);
+    assert.equal((await readJson(response)).code, 'GLOBAL_DAILY_LIMIT_REACHED');
+
+    response = await postJson(env, { url: 'https://admin-bypass.test/', password: ADMIN_PASSWORD, key: 'admin-bypass' });
+    assert.equal(response.status, 200);
+    const settings = await readJson(await call(env, '/api/admin/settings', { headers: adminHeaders }));
+    assert.equal(settings.publicDailyUsed, 2);
+    assert.equal(settings.publicDailyLimit, 2);
+
+    const quotaPuts = env.LINKS.puts.filter((entry) => entry.key.startsWith('__020_quota_v1__:'));
+    assert.ok(quotaPuts.length >= 2);
+    assert.ok(quotaPuts.every((entry) => entry.options.expirationTtl === 172800));
+  });
+
+  test('per-IP hourly and daily limits are independent and IP is never stored in clear text', async () => {
+    let env = makeEnv();
+    await configure(env, { publicIpHourLimit: 2 });
+    assert.equal((await guestWithIp(env, 'https://ip-1.test/', '192.0.2.10')).status, 200);
+    assert.equal((await guestWithIp(env, 'https://ip-2.test/', '192.0.2.10')).status, 200);
+    let response = await guestWithIp(env, 'https://ip-3.test/', '192.0.2.10');
+    assert.equal(response.status, 429);
+    assert.equal((await readJson(response)).code, 'IP_HOURLY_LIMIT_REACHED');
+    assert.equal((await guestWithIp(env, 'https://ip-other.test/', '192.0.2.11')).status, 200);
+    assert.equal(JSON.stringify([...env.LINKS.store.keys()]).includes('192.0.2.10'), false);
+    const hourPuts = env.LINKS.puts.filter((entry) => entry.key.startsWith('__020_quota_v1__:ip-hour:'));
+    assert.ok(hourPuts.length > 0 && hourPuts.every((entry) => entry.options.expirationTtl === 7200));
+
+    env = makeEnv();
+    await configure(env, { publicIpDayLimit: 2 });
+    assert.equal((await guestWithIp(env, 'https://ipd-1.test/', '192.0.2.20')).status, 200);
+    assert.equal((await guestWithIp(env, 'https://ipd-2.test/', '192.0.2.20')).status, 200);
+    response = await guestWithIp(env, 'https://ipd-3.test/', '192.0.2.20');
+    assert.equal(response.status, 429);
+    assert.equal((await readJson(response)).code, 'IP_DAILY_LIMIT_REACHED');
+    assert.equal((await guestWithIp(env, 'https://ipd-other.test/', '192.0.2.21')).status, 200);
+  });
+
+  test('public max URL length applies to guests only and invalid limit settings are rejected', async () => {
+    const env = makeEnv();
+    let response = await configure(env, { publicMaxUrlLength: 256 });
+    assert.equal(response.status, 200);
+    const longUrl = 'https://example.com/' + 'a'.repeat(300);
+    response = await guestWithIp(env, longUrl, '198.51.100.44');
+    assert.equal(response.status, 400);
+    assert.equal((await readJson(response)).code, 'URL_TOO_LONG');
+    assert.match((await readJson(await call(env, '/api/info'))).maxUrlLength.toString(), /^4096$/);
+    assert.equal((await readJson(await call(env, '/api/info'))).publicMaxUrlLength, 256);
+    response = await postJson(env, { url: longUrl, password: ADMIN_PASSWORD });
+    assert.equal(response.status, 200);
+    assert.equal((await readJson(response)).alias.length, 6);
+
+    response = await configure(env, { publicCreateEnabled: 'yes' });
+    assert.equal(response.status, 400);
+    assert.equal((await readJson(response)).code, 'INVALID_SETTING');
+    for (const [field, bad] of [['publicDailyLimit', -1], ['publicDailyLimit', 1.5], ['publicDailyLimit', 1000001], ['publicIpHourLimit', 10001], ['publicIpDayLimit', 'abc'], ['publicMaxUrlLength', 255], ['publicMaxUrlLength', 4097]]) {
+      response = await configure(env, { [field]: bad });
+      assert.equal(response.status, 400, field + '=' + bad);
+      assert.equal((await readJson(response)).code, 'INVALID_LIMIT');
+    }
+    const settings = await readJson(await call(env, '/api/admin/settings', { headers: adminHeaders }));
+    assert.equal(settings.publicMaxUrlLength, 256);
+    assert.equal(settings.publicDailyLimit, 0);
+  });
+
+  test('permanent links are indexed, backfilled, manually deletable and expired links stay untouched', async () => {
+    const env = makeEnv({ WHITE_LIST: '["legacy-white.test"]' });
+    const legacyTime = Date.now() - 50000;
+    env.LINKS.seed('legacy-json', JSON.stringify({ v: 2, url: 'https://legacy-json.test/a', createdAt: legacyTime, owner: 'admin', expiresAt: null }));
+    env.LINKS.seed('legacy-raw', `0;${legacyTime};https://legacy-raw.test/b`);
+    let response = await configure(env, { publicTtlSeconds: 0, whitelist: ['white.test'] });
+    assert.equal(response.status, 200);
+
+    response = await postJson(env, { url: 'https://admin-custom.test/a', key: 'perm-admin', password: ADMIN_PASSWORD });
+    assert.equal(response.status, 200);
+    response = await postJson(env, { url: 'https://admin-temp.test/a', key: 'temp-admin', password: ADMIN_PASSWORD, expiresIn: 3600 });
+    assert.equal(response.status, 200);
+    response = await guestWithIp(env, 'https://white.test/a', '203.0.113.30');
+    assert.equal((await readJson(response)).expiresAt, null);
+    response = await guestWithIp(env, 'https://public-permanent.test/a', '203.0.113.30');
+    const publicPermanent = await readJson(response);
+    assert.equal(publicPermanent.expiresAt, null);
+
+    let listing = await permanentList(env);
+    assert.equal(listing.ok, true);
+    assert.equal(listing.total, 5);
+    const byAlias = Object.fromEntries(listing.items.map((item) => [item.alias, item]));
+    assert.equal(byAlias['perm-admin'].source, 'admin');
+    assert.equal(byAlias['perm-admin'].url, 'https://admin-custom.test/a');
+    assert.equal(byAlias['perm-admin'].owner, 'admin');
+    assert.equal(byAlias[publicPermanent.alias].source, 'config');
+    assert.equal(byAlias[publicPermanent.alias].owner, 'guest');
+    const whiteItem = listing.items.find((item) => item.url === 'https://white.test/a');
+    assert.equal(whiteItem.source, 'whitelist');
+    assert.equal(byAlias['legacy-json'].source, 'admin');
+    assert.equal(byAlias['legacy-raw'].source, 'legacy');
+    assert.equal(listing.items.some((item) => item.alias === 'temp-admin'), false);
+    assert.ok(await env.LINKS.get('__020_permanent_index_v1__'));
+    assert.ok(await env.LINKS.get('__020_permanent_v1__:perm-admin'));
+
+    response = await permanentAction(env, { action: 'delete', alias: 'perm-admin' });
+    assert.equal(response.status, 200);
+    let deleted = await readJson(response);
+    assert.equal(deleted.deleted, true);
+    assert.equal(env.LINKS.store.has('perm-admin'), false);
+    assert.equal(await env.LINKS.get('__020_permanent_v1__:perm-admin'), null);
+    assert.equal((await call(env, '/perm-admin')).status, 404);
+    assert.equal((await call(env, '/temp-admin')).status, 302);
+    assert.equal(env.LINKS.store.has('temp-admin'), true);
+
+    response = await permanentAction(env, { action: 'delete', alias: 'temp-admin' });
+    assert.equal(response.status, 409);
+    assert.equal((await readJson(response)).code, 'NOT_PERMANENT');
+    assert.equal(env.LINKS.store.has('temp-admin'), true);
+
+    response = await permanentAction(env, { action: 'delete', alias: 'missing-key' });
+    assert.equal(response.status, 200);
+    deleted = await readJson(response);
+    assert.equal(deleted.deleted, false);
+
+    // 移除白名单时，永久标记也同步清理。
+    response = await configure(env, { publicTtlSeconds: 0, whitelist: [] });
+    assert.equal(response.status, 200);
+    assert.equal((await readJson(response)).deletedRecords, 1);
+    listing = await permanentList(env);
+    assert.equal(listing.items.some((item) => item.source === 'whitelist'), false);
+  });
+
+  test('one-click clear removes every permanent link but preserves rules and expiring links', async () => {
+    const env = makeEnv();
+    env.LINKS.seed('legacy-forever', JSON.stringify({ v: 2, url: 'https://legacy.test/', createdAt: Date.now() - 1000, owner: 'guest', expiresAt: null }));
+    await configure(env, { publicTtlSeconds: 0 });
+    let response = await postJson(env, { url: 'https://admin-forever.test/', key: 'admin-forever', password: ADMIN_PASSWORD });
+    assert.equal(response.status, 200);
+    response = await postJson(env, { url: 'https://admin-expiring.test/', key: 'admin-expiring', password: ADMIN_PASSWORD, expiresIn: 3600 });
+    assert.equal(response.status, 200);
+    response = await guestWithIp(env, 'https://public-forever.test/', '203.0.113.88');
+    const publicForever = await readJson(response);
+    assert.equal(publicForever.expiresAt, null);
+    assert.equal((await permanentList(env)).total, 3);
+
+    response = await permanentAction(env, { action: 'clear' });
+    assert.equal(response.status, 400);
+    assert.equal((await readJson(response)).code, 'CONFIRM_REQUIRED');
+    assert.equal(env.LINKS.store.has('admin-forever'), true);
+
+    response = await permanentAction(env, { action: 'clear', confirm: true });
+    assert.equal(response.status, 200);
+    const cleared = await readJson(response);
+    assert.equal(cleared.deletedRecords, 3);
+    assert.ok(cleared.clearedMarkers >= 3);
+    assert.equal(env.LINKS.store.has('admin-forever'), false);
+    assert.equal(env.LINKS.store.has(publicForever.alias), false);
+    assert.equal(env.LINKS.store.has('legacy-forever'), false);
+    assert.equal(env.LINKS.store.has('admin-expiring'), true);
+    assert.equal((await call(env, '/admin-expiring')).status, 302);
+    assert.equal((await call(env, '/admin-forever')).status, 404);
+    const after = await permanentList(env);
+    assert.equal(after.total, 0);
+    const settings = await readJson(await call(env, '/api/admin/settings', { headers: adminHeaders }));
+    assert.equal(settings.publicTtlSeconds, 0);
+
+    // 清除的是记录，不改规则：再建仍是新的永久链接并重新登记。
+    response = await postJson(env, { url: 'https://again.test/', key: 'again-forever', password: ADMIN_PASSWORD });
+    assert.equal(response.status, 200);
+    assert.equal((await permanentList(env)).items[0].alias, 'again-forever');
+  });
+
+  test('permanent management endpoints require admin and reject unsupported actions', async () => {
+    const env = makeEnv();
+    let response = await call(env, '/api/admin/permanent');
+    assert.equal(response.status, 401);
+    response = await call(env, '/api/admin/permanent', { headers: { Authorization: 'Bearer wrong' } });
+    assert.equal(response.status, 401);
+    response = await permanentAction(env, { action: 'explode' });
+    assert.equal(response.status, 400);
+    assert.equal((await readJson(response)).code, 'INVALID_ACTION');
+    response = await postJson(env, { action: 'clear', confirm: true }, {}, '/api/admin/permanent');
+    assert.equal(response.status, 401);
+  });
+});
+
 describe('legacy KV records', () => {
   test('old mode;timestamp;url records keep semicolons inside the URL intact', async () => {
     const env = makeEnv();
@@ -962,7 +1212,7 @@ describe('routing, methods and CORS', () => {
       const response = await call(env, path, { method });
       assert.equal(response.status, 405, `${method} ${path}`);
     }
-    assert.equal(env.LINKS.puts.length, 0);
+    assert.equal(linkPuts(env).length, 0);
   });
 
   test('missing KV binding returns a structured 500 instead of crashing', async () => {
